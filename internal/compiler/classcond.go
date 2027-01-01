@@ -61,6 +61,29 @@ func (c *Compiler) takenBranch(f *File, n parser.Node, scope []*Class) (stmts []
 	return nil, false
 }
 
+// foldedConst is a gem's `X = if COND then Module.new do ... end end` as `X = Module.new do ... end`, or `X = nil`, when
+// COND folds: a class or module is declared only as a constant's whole value (thor's Correctable, decision 665).
+func (c *Compiler) foldedConst(f *File, n *parser.ConstantWriteNode, scope []*Class) *parser.ConstantWriteNode {
+	switch n.Value.(type) {
+	case *parser.IfNode, *parser.UnlessNode:
+	default:
+		return n
+	}
+	if !c.gemFile(f) || !anyNode(n.Value, func(x parser.Node) bool { call, _ := anonClassCall(x); return call != nil }) {
+		return n
+	}
+	st, ok := c.takenBranch(f, n.Value, scope)
+	if !ok || len(st) > 1 {
+		return n
+	}
+	one := *n
+	one.Value = &parser.NilNode{Location: n.Value.GetLocation()}
+	if len(st) == 1 {
+		one.Value = st[0]
+	}
+	return &one
+}
+
 func statements(s *parser.StatementsNode) []parser.Node {
 	if s == nil {
 		return nil
@@ -119,6 +142,13 @@ func (c *Compiler) foldCond(f *File, n parser.Node, scope []*Class) (value, ok b
 		return foldVersion(n)
 	case *parser.DefinedNode:
 		return c.foldDefined(f, n.Value, scope)
+	case *parser.ConstantReadNode: // `prepend Correctable if Correctable`
+		cls, k := c.lookupConst(f, n, scope)
+		if k != nil && k.Value != nil {
+			_, isNil := k.Value.(*parser.NilNode)
+			return false, isNil && len(k.rewrites) == 0 && !k.inArm
+		}
+		return cls != nil, cls != nil
 	}
 	return false, false
 }

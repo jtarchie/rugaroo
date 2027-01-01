@@ -47,6 +47,8 @@ type Class struct {
 	singletonDefs     []singletonDef
 	instanceDelegator *instanceDelegator // `class << self; def method_added(m) = singleton_class.def_delegator(:instance, m)`: prime's (decision 410)
 	perRun            []string           // a Class.new literal whose block runs statements: a fresh class object per evaluation, its body `self.rugaroo_class_body` taking these captured locals (decision 259)
+	macroAlias        map[string]bool    // aliases a macro on a def made (defMacro)
+	anonMade          bool               // made for a Class.new or Module.new literal
 	isPerRun          bool
 	isRunClass        bool              // made by a Class.new of a class held in a value (decision 616)
 	singletonMisc     []singletonMisc   // attr_*/alias inside `class << self`, applied to the metaclass once it exists
@@ -195,6 +197,7 @@ type Method struct {
 	closureRet   bool                 // user code: a `return` inside one of its closure blocks returns from it (decision 541)
 	ivarUse      *bool                // mentionsIvar's answer, once asked
 	attrWriter   bool                 // an unannotated attr_writer/attr_accessor's `def x=(v) = @x = v` (addModuleAttr)
+	gemKernelFn  bool                 // a gem's `module_function` method of Kernel: public on Kernel itself (decision 665)
 	aliasOf      string               // an alias's copy: the name its body was defined under, which its `super` looks up (decision 444)
 	superOf      string               // an alias's forwarder to an inherited method the class redefines: the name its super calls
 	pendingIdx   map[int]pendingParam // sig param index → a parameter typed from use (decision 146)
@@ -459,6 +462,9 @@ func (c *Class) methodSet() []entry {
 				if o := c.objects(e.M.Name); o != nil {
 					e = *o
 				}
+			}
+			if o := c.enumerableOwn(e); o != nil {
+				e = *o
 			}
 			add(c.fromContainer(e))
 		}

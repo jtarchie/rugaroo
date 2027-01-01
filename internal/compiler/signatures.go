@@ -696,11 +696,24 @@ func (c *Compiler) walkReturns(f *fctx, drop bool, ts *[]Type) {
 
 // openRet reports a gem method returning the class ret whose overrides, as the type graph has them, answer another.
 func (c *Compiler) openRet(m *Method, ret Type) bool {
-	if m == nil || c.infer == nil || !namesStruct(ret) {
+	if m == nil || c.infer == nil || classOf(stripOpt(ret)) == nil {
 		return false
 	}
 	t, ok := c.infer.OverrideRets[walkKey(m)]
+	if !namesStruct(ret) {
+		return ok && c.holdsSubclass(c.rehome(t), classOf(stripOpt(ret)))
+	}
 	return ok && (isAny(t) || !fits(stripOpt(c.rehome(t)), stripOpt(ret)))
+}
+
+// holdsSubclass: t is, or may be, a program's subclass of the core class base, which a slot of base would drop: thor's
+// Options#parse answers a HashWithIndifferentAccess where Arguments#parse answers a Hash (decision 665).
+func (c *Compiler) holdsSubclass(t Type, base *Class) bool {
+	if u, ok := stripOpt(t).(TUnion); ok {
+		return slices.ContainsFunc(u.Members, func(m Type) bool { return c.holdsSubclass(m, base) })
+	}
+	k := classOf(stripOpt(t))
+	return k != nil && k != base && heldAs(k, base)
 }
 
 // keepOwnRet: a gem override of an inferred class return answers that class unless its body is known not to: Sequel's
@@ -926,6 +939,9 @@ func (c *Compiler) inheritSignature(m *Method) bool { //nolint:cyclop,gocognit /
 	if m.Name == "initialize" && m.Node != nil && !superPassesLocals(m.Node.Body) {
 		return false // `def initialize(executor) = super(Event.new(executor))`: same shape, other meaning (decision 286)
 	}
+	if m.Name == "initialize" && m.Node != nil && e.M.File != nil && e.M.File.isPrelude() && !containsSuper(m.Node.Body) {
+		return false // rouge's ClosedState < StandardError, whose `initialize(state)` keeps the state and calls no super: its parameters are its own (decision 665)
+	}
 	if m.Name == "initialize" && m.Node != nil && c.gemFile(m.File) && c.testsTypedParam(m, e.M) {
 		return false // Sequel::NoMatchingRow's `initialize(msg = nil)`, given the Dataset or a message, over Exception's String?
 	}
@@ -1049,7 +1065,7 @@ func (c *Compiler) tentativeRet(m *Method, ret Type) Type {
 		return ret
 	}
 	toFloat := isClass(ret, "Integer") && isClass(stripOpt(m.inheritedRet), "Float") // a literal converts, as it did when the return was inherited
-	m.ownRet = !toFloat && !fits(ret, m.inheritedRet) || keepsSubclass(ret, m.inheritedRet)
+	m.ownRet = !toFloat && !fits(ret, m.inheritedRet) || keepsSubclass(ret, m.inheritedRet) || isSelfVar(m.inheritedRet) && !isSelfVar(ret) && classOf(ret) != m.Owner
 	if !m.ownRet {
 		return m.inheritedRet
 	}
@@ -1075,6 +1091,9 @@ func makesContainer(m *Method, r Type) bool {
 	cls := m.Owner
 	if cls != nil && cls.metaOf != nil {
 		cls = cls.metaOf
+	}
+	if isSelfVar(r) { // Hash#to_hash answers self, and thor's to_hash of its own Hash a plain one (decision 665)
+		return cls != nil && cls == m.Owner && cls.copiesContainer()
 	}
 	rc, ok := r.(TClass)
 	return ok && cls != nil && cls.copiesContainer() && !rc.C.family && cls.isSubclassOf(rc.C)
@@ -1418,6 +1437,9 @@ func (c *Compiler) typeAbstracts() {
 			if !m.inferRet || m.slotOwn != nil || m.Kind != kindDef || !c.gemFile(m.File) || !onlyRaises(m.Node) && !onlyLiteral(m.Node) && !c.nilHook(m) {
 				continue
 			}
+			if m.seqAdapter && c.untypeEach(m) {
+				continue
+			}
 			ret := c.literalType(m.Node) // the parent's own answer (nil, or `def arity = 1`'s Integer) stays one
 			if ret == nil && !onlyRaises(m.Node) {
 				ret = TNil{}
@@ -1443,6 +1465,20 @@ func (c *Compiler) typeAbstracts() {
 			}
 		}
 	}
+}
+
+// untypeEach makes the return of m, an abstract `each(uri = nil, &block)` of an Enumerable, untyped with its overrides':
+// each has a form that is an iterator, and the one taking a block has one Go name in every class, which no adapter splits
+// (http-cookie's AbstractStore, whose stores answer self; decision 665).
+func (c *Compiler) untypeEach(m *Method) bool {
+	defs := c.slotDefs(m)
+	if slices.ContainsFunc(defs, func(d *Method) bool { return !d.inferRet || !d.seqAdapter || !c.gemFile(d.File) }) {
+		return false
+	}
+	for _, d := range defs {
+		d.Ret, d.retWhy = TAny{}, "each of an abstract Enumerable"
+	}
+	return true
 }
 
 // nilHook reports a gem's inferred method that answers nil by more than a literal (chronic's `def this(pointer) =

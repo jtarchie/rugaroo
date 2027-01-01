@@ -277,7 +277,7 @@ func (c *Compiler) dynEntry(cls *Class, name string) (*entry, bool) {
 	if len(cls.TypeParams) > 0 && growsTypeParams(cls, e) {
 		return nil, false
 	}
-	if e.Owner != cls && e.Owner.IsModule && cls.containerOwned(e.Owner) {
+	if e.Owner != cls && e.Owner.IsModule && cls.containerOwned(e.Owner) && !cls.throughOwnEach(e.M) {
 		return nil, false // the embedded base's own module method (Pathname's Comparable): its Self is the base, not cls
 	}
 	return e, e.M.Private && !rubyPrivate[name] && name != "method_missing"
@@ -612,7 +612,7 @@ func (c *Compiler) emitDynName(name string) { //nolint:cyclop // the dispatcher'
 		if len(w.cls.TypeParams) == 0 || dynPinned[name] || name == "to_json" || strings.Contains(w.body, "//line") {
 			return false
 		}
-		if w.cls.copiesContainer() && w.e != nil && w.e.M.File != nil && !w.e.M.File.isPrelude() {
+		if w.cls.copiesContainer() && w.e != nil && w.e.M.File != nil && (!w.e.M.File.isPrelude() || w.cls.throughOwnEach(w.e.M)) {
 			return false // a Hash subclass's own merge, asked before the view answers as the Hash it embeds (decision 606)
 		}
 		if c.dynGen == nil {

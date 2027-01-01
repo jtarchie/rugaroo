@@ -8460,5 +8460,12 @@ module ControlTests
       x = (s[0] = nil)
       assert_nil x
     end
+
+    def test_a_chained_nil_is_each_locals_own
+      a = b = c = nil
+      [1, "x"].each { |v| v.is_a?(Integer) ? (b = v) : (c = v) }
+      assert_nil a
+      assert_equal [1, "x"], [b, c]
+    end
   end
 end

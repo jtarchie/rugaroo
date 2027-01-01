@@ -437,6 +437,9 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 			}
 		})
 	}
+	for _, o := range f.c.ownEachArms(name) {
+		branch(o.head, expr{x: methodCall(goExpr(r), o.fn), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
+	}
 	branch(ast.NewIdent("Hash_Any"), expr{x: hashOn, typ: hashT})
 	if env := f.c.classes["ENVClass"]; env != nil && env.lookup("to_h") != nil { // ENV is Hash-like: its pairs, as a Hash (decision 229)
 		branch(&ast.StarExpr{X: ast.NewIdent("ENVClass")}, expr{x: methodCall(methodCall(goExpr(r), "ToH"), "_ToAny"), typ: hashT})
@@ -538,6 +541,9 @@ func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parse
 	case "to_s", "inspect":
 		return f.universalText(n, recv, name, args)
 	case "to_json":
+		if f.c.classes["JSON"] == nil { // no json loaded: only a class's own to_json answers, MRI's NoMethodError for the rest (decision 665)
+			return f.genDynCall(n, recv, name, args)
+		}
 		return expr{x: goCall("rbToJson", "", append([]ast.Expr{xOf(recv)}, f.jsonArgs(args)...)...), typ: f.cls("String")}
 	case "nil?":
 		return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: goCall("rbUnbox", "", goCall("any", "", xOf(recv))), Op: token.EQL, Y: leaf("nil")}), typ: f.c.universalType(name, 0)} // T may be X?, a *X box
@@ -973,6 +979,9 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		if err == nil { // else the dispatcher answers, or says what is wrong
 			arms = append(arms, arm{head, on})
 		}
+	}
+	for _, o := range f.c.ownEachArms(name) {
+		branch(o.head, expr{x: methodCall(goExpr(r), o.fn), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
 	}
 	for _, cls := range held { // before the container each one is
 		t := TClass{C: cls, Args: anyTypes(len(cls.TypeParams))}

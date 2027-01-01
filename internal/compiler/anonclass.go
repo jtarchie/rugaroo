@@ -144,6 +144,7 @@ func (c *Compiler) declareAnon(ctx context.Context, f *File, call *parser.CallNo
 	}
 	cls := declare(f, name, line, isModule)
 	c.anonClasses[call] = cls
+	cls.anonMade = true
 	if len(args) == 1 {
 		sup := args[0]
 		switch a := sup.(type) {

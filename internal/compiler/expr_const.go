@@ -335,6 +335,11 @@ func (f *fctx) genData() expr {
 // name is qualified by the innermost class or module around it.
 func (f *fctx) constMissing(n parser.Node) string {
 	r, ok := n.(*parser.ConstantReadNode)
+	if p, path := n.(*parser.ConstantPathNode); path && p.Parent != nil {
+		if first := f.firstMissing(n); first != n { // `Nope::Formatter` in module M: MRI fails on M::Nope
+			return f.constMissing(first)
+		}
+	}
 	if !ok {
 		return strings.TrimPrefix(f.f.text(n.GetLocation()), "::")
 	}

@@ -38,6 +38,7 @@ func (c *Compiler) needsForwarder(cls *Class, e entry) bool {
 // that: `[params].inspect` reaches the elements through _InspectRec and _EqRec, which the embedded container answers
 // (decision 614).
 func (c *Compiler) emitContainerRec(cls *Class, recv string) {
+	c.emitOwnEach(cls, recv)
 	if !cls.copiesContainer() || cls.File == nil || cls.File.isPrelude() {
 		return
 	}
@@ -1085,7 +1086,11 @@ func (c *Compiler) slotSeqAdapter(cls *Class, e entry, env map[string]Type, recv
 			args = append(args, conv(goExpr(goParamName(sm.Params, i)), c.goType(subst(sm.Params[i].Type, senv)), c.goType(subst(p.Type, env))))
 		}
 		own, slotElem := c.goType(subst(m.Block.Params[0], env)), c.goType(subst(sm.Block.Params[0], senv))
-		yield := exprS(callOf(id("y"), conv(id("x"), own, slotElem)))
+		x := ast.Expr(id("x"))
+		if m.Block.Rest { // `yield(k, self[k])` in a Hash subclass's each: the values are one element, as Hash#each's pair (rouge's InheritableHash)
+			own, x = "..."+own, callOf(id("rbPackYield"), id("x"))
+		}
+		yield := exprS(callOf(id("y"), conv(x, strings.TrimPrefix(own, "..."), slotElem)))
 		blk := lineLit("(x "+own+")", yield)
 		if r := subst(m.Block.Ret, env); !isVoid(r) {
 			blk = lineLit("(x "+own+") "+c.goType(r), yield, retX(&ast.StarExpr{X: callOf(id("new"), typeX(c.goType(r)))}))

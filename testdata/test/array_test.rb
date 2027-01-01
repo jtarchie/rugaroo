@@ -4421,5 +4421,19 @@ module ArrayTests
       assert_equal [[1, 2, 3], [1], [7, 8], []], [Array(u(1..3)), Array(u([1].each)), Array(u(ToAPair.new)), Array(u(nil))]
       assert_equal %w[b b], Array(u("b".match(/(b)/)))
     end
+
+    def test_fetch_with_a_nil_default
+      a = [1, 2]
+      assert_nil a.fetch(5, nil)
+      assert_nil a.fetch(-3, nil)
+      assert_equal [2, false, "z"], [a.fetch(1, nil), [false].fetch(0, nil), ["q"].fetch(1, "z")]
+      assert_nil u(a).fetch(7, nil)
+      assert_raises(IndexError) { [nil].fetch(3) }
+    end
+
+    def test_each_edits_the_strings_it_gets
+      assert_equal "AbCd", "ab_cd".split("_").each(&:capitalize!).join
+      assert_equal "AB", "a_b".split("_").each { |s| s.upcase! }.join
+    end
   end
 end

@@ -269,8 +269,8 @@ func (c *Compiler) emitBridges(cls *Class, recv string) {
 			if c.isDirectMethod(t.M) && (!cls.hashBase || t.Owner != cls.embedder().Super || shape != m) {
 				c.errorf(m.File, m.Node, "super into a primitive class method is not supported")
 			}
-			if shape != m {
-				c.funcTight(c.funcHead("(self "+recv+")", bridgeName(m), "", ps, ret), c.shapedBridge(cls, shape, t))
+			if shape != m || c.convertsBridge(cls, m, t, env) {
+				c.funcTight(c.funcHead("(self "+recv+")", bridgeName(m), "", ps, ret), c.shapedBridge(cls, shape, t, env))
 				continue
 			}
 			call := argsCall(goCall(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self")), c.argNames(m))
@@ -358,9 +358,32 @@ func (c *Compiler) bridgeShape(m *Method) *Method {
 	return &shape
 }
 
+// convertsBridge reports a gem method's bridge whose arguments the next method takes in another number or type, or that
+// carries a block.
+func (c *Compiler) convertsBridge(cls *Class, m *Method, t entry, env map[string]Type) bool {
+	if !c.gemFile(m.File) || c.isDirectMethod(t.M) || !plainParams(m) {
+		return false
+	}
+	if m.Block != nil {
+		return true
+	}
+	if m.Name != "initialize" {
+		return false
+	}
+	if t.M.Block != nil {
+		return true
+	}
+	tenv := c.forwarderEnv(cls, t)
+	return len(m.Params) != len(t.M.Params) || !plainParams(t.M) ||
+		slices.ContainsFunc(t.M.Params, func(p Param) bool {
+			i := slices.IndexFunc(t.M.Params, func(q Param) bool { return q.Name == p.Name })
+			return c.goType(subst(m.Params[i].Type, env)) != c.goType(subst(p.Type, tenv))
+		})
+}
+
 // shapedBridge is the body of a bridge with bridgeShape's own signature: a call of t with the arguments super passed,
 // t's defaults filled as at any call, or MRI's ArgumentError when t does not take that many.
-func (c *Compiler) shapedBridge(cls *Class, shape *Method, t entry) methodBody {
+func (c *Compiler) shapedBridge(cls *Class, shape *Method, t entry, own map[string]Type) methodBody {
 	f := c.bodyFctx(shape.File, cls, shape.Scope)
 	n := len(shape.Params)
 	if req, maxArgs := arity(t.M); n < req || maxArgs >= 0 && n > maxArgs {
@@ -368,15 +391,22 @@ func (c *Compiler) shapedBridge(cls *Class, shape *Method, t entry) methodBody {
 	}
 	args := make([]parser.Node, n)
 	for i := range args {
-		args[i] = &exprNode{Node: shape.Node, e: expr{x: ast.NewIdent(goParamName(shape.Params, i)), typ: TAny{}}}
+		args[i] = &exprNode{Node: shape.Node, e: expr{x: ast.NewIdent(goParamName(shape.Params, i)), typ: subst(shape.Params[i].Type, own)}}
 	}
 	env := c.forwarderEnv(cls, t)
 	codes, restIdx := f.genArgs(shape.Node, t.M, env, args, nil)
-	if t.M.Block != nil { // super passes none
+	if t.M.Block != nil { // super passes the method's own, when it has one
 		if restIdx < 0 {
 			restIdx = len(codes)
 		}
-		codes = slices.Insert(codes, restIdx, ast.Expr(ast.NewIdent("nil")))
+		blk := ast.Expr(ast.NewIdent("nil"))
+		if shape.Block != nil {
+			if !anyRestBlock(t.M.Block) || t.M.Iterator {
+				c.errorf(shape.File, shape.Node, "super passes this method's block to %s#%s, which types its own", t.Owner.RubyName, t.M.Name)
+			}
+			blk = ast.NewIdent("blk")
+		}
+		codes = slices.Insert(codes, restIdx, blk)
 	}
 	res := expr{x: freeCall(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), codes), typ: subst(t.M.Ret, env)}
 	ret := subst(shape.Ret, env)

@@ -156,6 +156,9 @@ func (f *fctx) mayBeNil(n parser.Node) bool {
 }
 
 func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
+	if e, ok := f.genReboundIvar(n); ok {
+		return e
+	}
 	f.noMemberIvar(n, n.Name)
 	iv := f.c.findIvar(f.owner, n.Name)
 	if iv != nil && !f.discover && f.writesFrozen() { // `@x || (@x = v)`: only the write asks whether self is frozen

@@ -213,7 +213,7 @@ func (f *fctx) genToEnum(n *parser.CallNode) (expr, bool) {
 	as = append(as, rest...)
 	var call ast.Expr
 	switch self := (expr{x: goExpr(f.selfCode), typ: f.selfType}); {
-	case m.Owner != nil && (m.Owner.IsModule || f.lenient()) && !f.c.isDirectMethod(m): // the free func: a module's constraint, or a gem class's pruned interface, may not name it (elftools' each_symbol)
+	case m.Owner != nil && (m.Owner.IsModule || f.lenient() && !m.Owner.hashBase) && !f.c.isDirectMethod(m): // the free func: a module's constraint, or a gem class's pruned interface, may not name it (elftools' each_symbol)
 		targs := "[Self]"
 		if f.c.plainSelf(m) {
 			targs = ""

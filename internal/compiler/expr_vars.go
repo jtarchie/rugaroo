@@ -305,6 +305,9 @@ func (f *fctx) genIncluderIvarWrite(n *parser.InstanceVariableWriteNode) expr {
 
 // genIvarExpr handles @x reads and writes (and hands @@x to genClassVarExpr).
 func (f *fctx) genIvarExpr(n parser.Node) expr {
+	if e, ok := f.genReboundIvar(n); ok {
+		return e
+	}
 	switch n := n.(type) {
 	case *parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableOrWriteNode, *parser.ClassVariableAndWriteNode:
 		return f.genClassVarExpr(n)

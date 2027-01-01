@@ -33,6 +33,9 @@ func (f *fctx) genMethodObject(n parser.Node, recv expr, name string, args []par
 	}
 	lit := literalName(args[0])
 	if lit == "" {
+		if !unbound && f.lenient() && !isSplat(args[0]) {
+			return f.genNamedMethod(n, recv, name, args[0]), true
+		}
 		f.errorf(n, "%s needs a literal name, a Symbol or String: the method is found at compile time (decision 141)", name)
 	}
 	public := strings.HasPrefix(name, "public_")
@@ -733,6 +736,11 @@ func cStyleParams(m *Method) bool {
 	return m.Node == nil || m.File == nil || m.File.isPrelude() && (m.Node.Parameters == nil || len(m.Node.Parameters.Keywords) == 0)
 }
 
+// attrWriterDef reports the def addModuleAttr writes for an attr_writer: its parameter stands where the def does.
+func attrWriterDef(n *parser.DefNode) bool {
+	return len(n.Parameters.Requireds) == 1 && n.Parameters.Requireds[0].GetLocation() == n.Location
+}
+
 // methodParams is MRI's #parameters and #arity; prelude methods stand for C methods, so they get C's anonymous `(_, _)` or `(*)`.
 func methodParams(m *Method, overloaded bool) (ps [][2]string, arity int) {
 	switch {
@@ -754,6 +762,9 @@ func methodParams(m *Method, overloaded bool) (ps [][2]string, arity int) {
 	pn := m.Node.Parameters
 	if pn == nil {
 		return nil, 0
+	}
+	if attrWriterDef(m.Node) { // MRI's own writer takes a nameless value (decision 665)
+		return [][2]string{{"req", ""}}, 1
 	}
 	name := func(s *string, anon string) string {
 		if s == nil {

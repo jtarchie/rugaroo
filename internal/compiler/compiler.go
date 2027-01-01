@@ -215,6 +215,7 @@ type dynState struct {
 	dynByUser     map[string]bool // those of them the program's own files call, not a gem's or the prelude's
 	blocklessTwin map[string]bool // gem method names with a synthesized `__name_enum` (decision 418)
 	usesLineNo    bool            // the program reads $. (decision 425)
+	methodsNamed  bool            // a gem's `x.method(name)` with a computed name (emitMethodInfoNamed, decision 665)
 	dynArities    map[string]bool // names an untyped `x.method(:name).arity` asks for (emitDynArities, decision 664)
 	aliasKeys     map[string]bool // names a dynamic method(:name) keys by def, for aliases (emitAliasKeys, decision 418)
 	dynSeen       map[string]bool
@@ -348,6 +349,7 @@ type bootFacts struct {
 	gemEvals         []boot.EvalInfo                       // a plain (not traced) compile's boot evals not collected yet (collectGemEvals, decision 603)
 	macroLoads       []macroLoad                           // where each class a macro made has its class body run (decision 604)
 	reboundProcs     map[parser.Node]bool                  // Proc literals that become a method's body (decision 603)
+	reboundBlocks    map[parser.Node]bool                  // class-body blocks whose ivars are those of the object that runs them (decision 665)
 	isaOwners        []*Class                              // isaClasses' answer
 	inheritedMacros  map[*parser.DefNode]*inheritedMacro   // per `inherited` hook, the classes it builds for each subclass, or nil (decision 604)
 	gemDepth         int                                   // how many gem files loadUserFile is inside

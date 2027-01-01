@@ -447,6 +447,12 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 			innerEnv[k] = subst(v, binds)
 		}
 		maps.Copy(innerEnv, binds)
+		if elem := innerEnv["E"]; elem != nil && rc.C.throughOwnEach(m) {
+			inner = TClass{C: f.c.classes["Enumerator"], Args: []Type{elem}}
+			innerEnv["Self"] = inner
+			seq := goCall("rbEnumOf", "["+f.c.goType(elem)+"]", methodCall(recv.x, "Each"), id("nil"), strLit("each"), id("nil"), id("nil"))
+			return f.callX(e, expr{x: seq, typ: inner}, args, innerEnv), true
+		}
 		return f.callX(e, expr{x: embeddedSuper(rc.C, recv.x), typ: inner}, args, innerEnv), true
 	}
 	return nil, false

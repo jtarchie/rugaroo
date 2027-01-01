@@ -223,6 +223,7 @@ func (c *Compiler) declareComputedIvars() {
 			if m.Node == nil || m.File == nil || !c.gemFile(m.File) {
 				continue
 			}
+			c.declareInheritedIvars(cls, m)
 			lits := literalLocals(m.Node.Body)
 			anyNode(m.Node.Body, func(n parser.Node) bool {
 				prefix, local, ok := computedIvarSet(n)
@@ -244,6 +245,27 @@ func (c *Compiler) declareComputedIvars() {
 			})
 		}
 	}
+}
+
+// declareInheritedIvars declares, untyped, each ivar an `inherited(klass)` hook sets on the new class by its literal name
+// (thor's `klass.instance_variable_set(:@no_commands, 0)`): the new class has the hook's owner as its parent's class
+// object or in it, so the field is the owner's (decision 665).
+func (c *Compiler) declareInheritedIvars(cls *Class, m *Method) {
+	if m.Name != "inherited" || len(m.Params) != 1 {
+		return
+	}
+	anyNode(m.Node.Body, func(n parser.Node) bool {
+		call, ok := n.(*parser.CallNode)
+		if !ok || call.Name != "instance_variable_set" || len(callArgs(call)) != 2 {
+			return false
+		}
+		recv, ok := call.Receiver.(*parser.LocalVariableReadNode)
+		name := literalName(callArgs(call)[0])
+		if ok && recv.Name == m.Params[0].Name && strings.HasPrefix(name, "@") && c.findIvar(cls, name) == nil {
+			c.declareIvar(cls, name, TAny{}, m.File, m.File.line(call.Location.StartOffset))
+		}
+		return false
+	})
 }
 
 // declareBootIvars declares, untyped, the class-level ivars boot left under a prefix some gem method sets on another

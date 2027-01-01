@@ -191,6 +191,11 @@ func (c *Compiler) defineMethodSource(site *dmSite, e boot.MethodInfo) string {
 	edits = append(edits, ivarNameEdits(site, e, edits)...)
 	for _, name := range captured {
 		lit, ok := e.Captures[name]
+		if !ok && c.gemFile(f) { // a gem's wrapper of a core method (amazing_print's Object#methods): it raises where something calls it (decision 665)
+			c.warn(f, site.call, "define_method %s captures %s, which boot could not record: calling it raises NotImplementedError", e.Name, name)
+			b.WriteString("raise NotImplementedError, " + strconv.Quote("rugaroo: "+e.Name+" captures "+name+", which is not known at compile time") + "\nend\n")
+			return b.String()
+		}
 		if !ok {
 			c.errorf(f, site.call, "define_method %s captures %s, which boot could not record as plain data or a constant's element (decision 198)", e.Name, name)
 		}
@@ -1027,7 +1032,7 @@ func (c *Compiler) collectBootAliases(entries []boot.AliasInfo, made map[*Method
 			c.dmSites[call] = true
 			for _, e := range es {
 				// ponytail: a computed singleton alias stays a run-time NoMethodError; route it through singletonMisc when a gem needs one
-				if cls := c.classes[e.Owner]; cls != nil && !e.Singleton && !made[cls.Methods[e.Name]] {
+				if cls := c.classes[e.Owner]; cls != nil && !e.Singleton && !made[cls.Methods[e.Name]] && !cls.macroAlias[e.Name] {
 					c.addAliasNamed(f, cls, call, e.Name, e.Old)
 				}
 			}

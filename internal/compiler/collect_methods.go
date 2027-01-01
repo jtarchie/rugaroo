@@ -233,7 +233,36 @@ func (c *Compiler) inlineSig(f *File, line int) (string, bool) {
 		return "", false
 	}
 	sig, ok := f.sigComment(line)
-	return sig, ok && (sig != "" || !c.gemFile(f)) // a gem's `#|` arm of an attribute's type (zeitwerk) says nothing either
+	if !ok || !c.gemFile(f) {
+		return sig, ok
+	}
+	// what is no RBS method type says nothing in a gem: a `#|` arm, an attribute's `#: Module`, zeitwerk's `() -> top ! NameError`
+	_, err := rbs.ParseMethodType(sig)
+	return sig, err == nil
+}
+
+// sigFits reports a gem's signature that names as many parameters as its def takes: zeitwerk's `ls(dir, collapse: true,
+// &block)` is `(String) { ... } -> void`, which says nothing of the def (decision 665).
+func sigFits(n *parser.DefNode, sig string) bool {
+	mt, err := rbs.ParseMethodType(sig)
+	if err != nil {
+		return false
+	}
+	pos, keys := 0, 0
+	for _, p := range mt.Params {
+		switch p.Kind {
+		case rbs.ParamRest, rbs.ParamKwRest:
+		case rbs.ParamKeyword:
+			keys++
+		case rbs.ParamPositional:
+			pos++
+		}
+	}
+	ps := n.Parameters
+	if ps == nil {
+		return pos+keys == 0
+	}
+	return keys == len(ps.Keywords) && pos == len(ps.Requireds)+len(ps.Optionals)+len(ps.Posts)
 }
 
 // defInlineSig gives m its `#:` signature; stacked lines on a user def are overloads (decision 580).
@@ -244,6 +273,9 @@ func (c *Compiler) defInlineSig(f *File, n *parser.DefNode, m *Method, line int)
 	}
 	if sig == "" {
 		c.errorf(f, n, "overloaded signatures (#|) are not supported: write each overload on its own `#:` line")
+	}
+	if c.gemFile(f) && !sigFits(n, sig) {
+		return
 	}
 	m.sigText, m.declared = sig, true
 	if !c.gemFile(f) && f.sigLines(line) > 1 {

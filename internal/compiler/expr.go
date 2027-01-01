@@ -359,7 +359,10 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 		}
 		return expr{x: nil, typ: TNil{}, done: true} // declared later in the def: not in scope here
 	}
-	val := f.localWriteValue(n, ann, exp)
+	val, fresh := f.freshUntyped(n, ann, exp)
+	if !fresh {
+		val = f.localWriteValue(n, ann, exp)
+	}
 	if _, call := n.Value.(*parser.CallNode); call && !known && widened != nil && f.lenient() && ann == nil && f.freshContainer(n.Value) {
 		val = f.freshAs(n.Value, val, widened)
 	}
