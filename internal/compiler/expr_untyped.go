@@ -1327,6 +1327,10 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 		}
 	} else if f.forwardsMissing(args[0]) { // a method_missing's own name: one the program calls
 		fn = "rbSendFwd"
+		f.c.sendFwd.strict = f.c.sendFwd.strict || !f.lenient()
+		if f.c.dynEvery { // the eager pass, whose rbSendFwd is rbSendByName: it needs every name, as an unbounded send does
+			f.noteDynAll()
+		}
 		if f.m == nil || !f.m.quietDynamic {
 			f.noteDynSite(n, n, recv.typ, fmt.Sprintf("dynamic call: %s with a computed name on %s", name, recv.typ))
 			f.warn(n, "dynamic call: %s with a computed name on %s", name, recv.typ)

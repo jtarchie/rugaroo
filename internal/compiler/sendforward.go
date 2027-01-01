@@ -20,6 +20,7 @@ type sendForward struct {
 	armed   map[string]bool // the names rbSendFwd's links have
 	links   int             // how many links are out
 	out     bool            // the last one too
+	strict  bool            // the program's own code sends one on: a name only the prelude defines counts too (dynAllStrict)
 	scanned bool            // open is known
 	open    bool            // the program may give a method_missing some other name
 }
@@ -137,6 +138,7 @@ func (c *Compiler) noteForward(reached func(string) bool) {
 	}
 	if c.dynLazy == nil && c.sendsAnyName() {
 		c.dynAll, c.dynEvery = true, true // as an unbounded send on an untyped receiver
+		c.dynAllStrict = c.dynAllStrict || c.sendFwd.strict
 		return
 	}
 	for _, n := range slices.Concat(slices.Sorted(maps.Keys(c.sendFwd.missing)), missingNames) {
