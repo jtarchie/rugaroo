@@ -1345,8 +1345,6 @@ func floatRoundKwTwin(owner *Class, pos []parser.Node, file *File) *entry {
 // Q, J and w, which can pass 2**63 (decision 465).
 var unpackIntsRe = regexp.MustCompile(`^(\s*[CcSsLlNnVvU][<>]?\*)+\s*$`)
 
-// stringLiteralTwin: force_encoding of a literal BINARY and unpack1 of a literal a/A/Z/m/u/M first directive make a
-// binary String, and unpack of starred integer directives an Array of Integers (decisions 352, 439, 465).
 // clockUnitTwin: a literal unit decides the class of Process.clock_gettime(id, unit); one only the run knows, or that MRI
 // refuses, keeps the untyped form.
 func clockUnitTwin(owner *Class, unit parser.Node) *entry {
@@ -1364,6 +1362,8 @@ func clockUnitTwin(owner *Class, unit parser.Node) *entry {
 	return nil
 }
 
+// stringLiteralTwin: force_encoding of a literal BINARY and unpack1 of a literal a/A/Z/m/u/M first directive make a
+// binary String, and unpack of starred integer directives an Array of Integers (decisions 352, 439, 465).
 func stringLiteralTwin(m *Method, owner *Class, args []parser.Node, file *File) *entry {
 	arg := args[0]
 	if m.Name == "unpack" {
