@@ -2990,6 +2990,9 @@ func (g *typeGraph) flowSplat(callee *Method, named map[string]bool, h Type, dyn
 	for _, p := range callee.Params {
 		switch {
 		case !p.Keyword || p.Pending == "" || named[p.Name]:
+		case !dyn && otherClass(p.Default, v): // `**{before: "a"}` beside `children: []`: nothing says h holds children, nor that it does not
+			g.last = "**splat of another type than the default"
+			g.flow(paramSlot(p.Pending), TAny{})
 		case isAny(v) && !dyn: // not left out of the join as an untyped argument is: `size: 1` would make a `size: 2.5` in h an Integer
 			g.last = "untyped **splat"
 			g.flow(paramSlot(p.Pending), v)
@@ -2997,6 +3000,27 @@ func (g *typeGraph) flowSplat(callee *Method, named map[string]bool, h Type, dyn
 			g.flowParam(callee, p, v, dyn)
 		}
 	}
+}
+
+// otherClass reports a literal default of another class than v, a known class: only numbers of two classes join.
+func otherClass(def parser.Node, v Type) bool {
+	want := ""
+	switch def.(type) {
+	case *parser.ArrayNode:
+		want = "Array"
+	case *parser.HashNode:
+		want = "Hash"
+	case *parser.StringNode, *parser.InterpolatedStringNode:
+		want = "String"
+	case *parser.SymbolNode:
+		want = "Symbol"
+	case *parser.IntegerNode, *parser.FloatNode:
+		want = "Integer"
+	case *parser.TrueNode, *parser.FalseNode:
+		want = "Boolean"
+	}
+	c := classOf(stripOpt(v))
+	return want != "" && c != nil && !c.IsModule && !c.universal && c.RubyName != want && (want != "Integer" || numLevel(c) < 0)
 }
 
 // superKeywords passes the keywords of a super in m, or for a bare super m's own, to callee's.
