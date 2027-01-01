@@ -1508,7 +1508,11 @@ func (f *fctx) untypedTwinArg(e *entry, recvT Type, args []parser.Node, block pa
 	twin := slices.ContainsFunc(rc.C.methodSet(), func(x entry) bool {
 		rest := strings.TrimPrefix(x.M.Name, prefix)
 		// `__tcp_enum` is the block-less form (net-ftp's `Socket.tcp(host, port)`, decision 416) and `__delete_block` the one with a block, not by-class twins
-		return rest != x.M.Name && rest != "" && rest[0] != '_' && rest != "enum" && (rest[0] < '0' || rest[0] > '9') && x.M.Block == nil && len(x.M.Params) == len(m.Params)
+		if rest == x.M.Name || rest == "" || rest[0] == '_' || rest == "enum" || rest[0] >= '0' && rest[0] <= '9' || x.M.Block != nil {
+			return false
+		}
+		f.c.resolveMethod(x.M) // its parameters, which nothing may have asked for yet
+		return len(x.M.Params) == len(m.Params) || len(args) > len(m.Params) && len(args) >= requiredArgs(x.M) && len(args) <= len(x.M.Params)
 	})
 	if !twin || rc.C.lookup(prefix+"dyn") != nil { // `__at_dyn` asks the class itself (decision 610)
 		return false
@@ -1518,7 +1522,8 @@ func (f *fctx) untypedTwinArg(e *entry, recvT Type, args []parser.Node, block pa
 	}
 	var a expr
 	f.probe(func() { a = f.genExpr(args[0], nil) })
-	return isAny(a.typ)
+	_, union := a.typ.(TUnion) // a gem's `Integer | Regexp | String`, as classOverload reads it (decision 648)
+	return isAny(a.typ) || union && !lookupOwners[m.Owner.RubyName]
 }
 
 // runTimeHash is a program's `s.gsub(pat, by)` where by is untyped: a Hash maps each match, any other value is the
@@ -1704,9 +1709,42 @@ func (f *fctx) gemCallForm(n parser.Node, e *entry, recv expr, args []parser.Nod
 		return r, true
 	}
 	if f.untypedTwinArg(e, recv.typ, args, block) {
-		return f.genDynCall(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), e.M.Name, args), true
+		out := f.genDynCall(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), e.M.Name, args)
+		if t := f.twinsAnswer(e, recv.typ); t != nil && isAny(out.typ) {
+			return expr{x: f.coerce(n, out, t), typ: t}, true
+		}
+		return out, true
 	}
 	return expr{}, false
+}
+
+// twinsAnswer is the type a core method and every one of its twins answer, nil where they differ: `s[i]` is a String?
+// whatever i is, so parser's `@source[start, length]` keeps its type where start is untyped.
+func (f *fctx) twinsAnswer(e *entry, recvT Type) Type {
+	rc, ok := recvT.(TClass)
+	m := e.M
+	if !ok || m.File == nil || !m.File.isPrelude() || m.generic() {
+		return nil
+	}
+	if c, ok := stripOpt(m.Ret).(TClass); !ok || len(c.Args) > 0 || len(c.C.TypeParams) > 0 || c.C.IsModule || c.C.universal {
+		return nil
+	}
+	prefix := "__" + overloadBase(m.Name) + "_"
+	for _, x := range rc.C.methodSet() {
+		name, ok := strings.CutPrefix(x.M.Name, prefix)
+		if !ok || x.M.Block != nil {
+			continue
+		}
+		f.c.resolveMethod(x.M)
+		_, err := strconv.Atoi(name)
+		if err != nil && (len(x.M.Params) == 0 || classOf(x.M.Params[0].Type) == nil || name != twinName(classOf(x.M.Params[0].Type))) {
+			continue // `__idx_conv_message` is no form of `[]`
+		}
+		if !typeEq(x.M.Ret, m.Ret) {
+			return nil
+		}
+	}
+	return m.Ret
 }
 
 func isASCII(s string) bool {
