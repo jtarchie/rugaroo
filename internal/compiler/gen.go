@@ -32,6 +32,7 @@ type fctx struct {
 	eachSlots        []eachSlot                    // the loops around the code being generated whose parameter's edits write the list back (decision 661)
 	aliasSrc         map[localKey]*parser.CallNode // a gem local holding an Array slot's String, which its bang edits write back (decision 331)
 	noStrIndexSet    bool                          // generating an untyped local's `[]=` as other receivers take it (genStringBang's fallback)
+	noStrObj         bool                          // untypedStringEdit is in its arm for a receiver that is no String subclass's object
 	noFuse           *parser.CallNode              // the `h[k] = (h[k] || d) op v` whose miss arm is generating unfused (genFusedIndexAssign)
 	nilRecv          Type                          // the receiver of the call whose arguments genArgs is about to generate (decision 393)
 	nilArg           nilCall                       // the call whose argument is being coerced: a nil one raises MRI's error for it (decision 393)

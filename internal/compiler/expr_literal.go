@@ -65,6 +65,10 @@ func (f *fctx) genSugar(n parser.Node) expr {
 			if k != nil && k.guarded {
 				return f.definedIf("constant", constSet(k))
 			}
+		case *parser.ClassVariableReadNode: // one only a method assigns (i18n's `@@available_locales`) is defined once that has run
+			if k := f.lookupClassVar(v.Name); k != nil && k.inMethod {
+				return f.definedIf("class variable", constSet(k))
+			}
 		}
 		kind := f.definedKind(n.Value)
 		if kind == "" {

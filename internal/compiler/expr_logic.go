@@ -422,7 +422,9 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 		if optBool {
 			lf = l.typ
 		}
-		if j, ok := join(lf, r.e.typ); ok {
+		if r.e.noreturn { // `s.match(re) and raise ArgumentError, msg`: the value is the left's
+			typ = lf
+		} else if j, ok := join(lf, r.e.typ); ok {
 			typ = j
 		}
 	}
@@ -450,7 +452,11 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 	}
 	re := f.operandAgain(r, once, func() expr { return f.genRight(n.Left, n.Right, nil) })
 	f.pop()
-	f.assignTo(goExpr(tmp), f.coerce(n, re, typ))
+	if re.noreturn {
+		f.exprStmt(nodeOf(re))
+	} else {
+		f.assignTo(goExpr(tmp), f.coerce(n, re, typ))
+	}
 	f.indent--
 	switch {
 	case unionL: // nil or false: checked into the result type, which holds both

@@ -172,6 +172,13 @@ func (c *Compiler) emitProtoOpt(cls *Class, e entry, recv string) bool {
 	if !e.M.protoOpt {
 		return false
 	}
+	if slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Rest || p.Keyword || p.KwRest }) { // slop's `to_s(**opts)`: as an untyped call with no arguments
+		lit := funcLit("() any")
+		lit.Body = &ast.BlockStmt{List: textStmts("\tvar args []any\n" + c.dynWrapperBody(cls, &e))}
+		run := callOf(lit)
+		c.declTight(c.funcOf("(self "+recv+")", strings.TrimSuffix(e.M.GoName, "_opt"), "", "", "String", retX(goCall("rbAs", "[String]", run, strLit("String")))), true)
+		return true
+	}
 	env := c.forwarderEnv(cls, e)
 	args := make([]ast.Expr, 0, 2+len(e.M.Params))
 	args = append(args, id("self"), intLit("0"))

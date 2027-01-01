@@ -136,6 +136,10 @@ func (c *Compiler) dynWrappers(name string) ([]dynWrapper, []*dynArm) {
 				e, private = alt, alt.M.Private && !rubyPrivate[name]
 			}
 		}
+		if body := c.containerNewBody(cls, e, name); body != "" {
+			ws = append(ws, dynWrapper{cls: cls, e: cls.lookup(name), body: body})
+			continue
+		}
 		w := dynWrapper{cls: cls, e: e, private: private}
 		if e != nil {
 			w.body = c.dynWrapperBodyOrWarn(cls, e, name)
@@ -177,6 +181,21 @@ func (c *Compiler) dynWrappers(name string) ([]dynWrapper, []*dynArm) {
 		}
 	}
 	return own, shared
+}
+
+// containerNewBody is the wrapper of Array.new and Hash.new, generic over elements a call on an untyped class names none
+// of: `x.class.new` (diff-lcs) makes an untyped one. "" for any other method.
+func (c *Compiler) containerNewBody(cls *Class, e *entry, name string) string {
+	if e != nil || name != "new" || cls.metaOf == nil || cls.lookup(name) == nil {
+		return ""
+	}
+	switch cls.metaOf {
+	case c.classes["Array"]:
+		return "\treturn rbNewArrayDyn(args)\n"
+	case c.classes["Hash"]:
+		return "\treturn rbNewHashDyn(args)\n"
+	}
+	return ""
 }
 
 // dynAsserted: Go code asserts name's wrapper by method (rbConv's DynToInt, rbHashViewArg's DynToHash, const_missing, a numeric tower's coerce), so a subclass in a shared arm answers it through its owner's promoted wrapper.

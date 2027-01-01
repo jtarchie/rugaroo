@@ -332,6 +332,12 @@ class Enumerator < Object
     #: () -> String
     def __shown = %x{ return String(self.shown) }
 
+    # Blockless: the pairs, for a chain that reads them (`xs.select.each_with_index.sort_by { |x, i| ... }`).
+    #: () -> Enumerator[[E, Integer]]
+    def __each_with_index_enum = %x{
+      return rbEnumOf(rbWithIndex(Array_Each(self.items), 0), any(self), "each_with_index", func() *Integer { n := Integer(len(self.items.s)); return &n }, nil)
+    }
+
     #: (?Integer) { (E, Integer) -> bool } -> Array[E]
     def with_index(offset = 0) = %x{
       out := &Array[E]{}

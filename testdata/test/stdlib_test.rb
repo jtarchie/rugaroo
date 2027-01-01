@@ -599,6 +599,11 @@ module StdlibTests
 
   # Was testdata/run/stringio_mid.rb.
   class StringIOTest < Minitest::Test
+    def test_a_string_io_is_no_terminal
+      refute_predicate StringIO.new, :tty?
+      refute_predicate StringIO.new, :isatty
+    end
+
     def test_gets_separator_limit_chomp
       io = StringIO.new("this>is>an>example")
       assert_equal ["this>", "is>", "an>", "example", nil], Array.new(5) { io.gets(">") }
@@ -3078,7 +3083,6 @@ module StdlibTests
       assert_predicate shifted(1, 0), :utc?
     end
   end
-
 end
 
 module StdlibTests

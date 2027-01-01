@@ -338,6 +338,13 @@ class MatchData < Object
     return out
   }
 
+  # m[1..2] and m[1, 2]: the slice of to_a.
+  #: (Range[Integer]) -> Array[String?]?
+  def __idx_range(r) = to_a[r]
+
+  #: (Integer, Integer) -> Array[String?]?
+  def __idx_2(start, len) = to_a[start, len]
+
   # @binary self
   #: (String) -> String?
   def __idx_string(name) = %x{ return rbMatchNamed(self, string(name)) }

@@ -283,6 +283,8 @@ func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
 		return f.genMatch(n)
 	case *parser.OrNode:
 		return f.genOr(n)
+	case *boxedNode:
+		return expr{x: f.coerce(n.Node, f.genExpr(n.Node, nil), TAny{}), typ: TAny{}}
 	case *parser.AndNode:
 		return f.genAnd(n)
 	case *parser.YieldNode:
@@ -347,7 +349,9 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 			exp = TClass{C: tmpl, Args: slices.Repeat([]Type{TAny{}}, len(tmpl.TypeParams))}
 		}
 	}
+	known := exp != nil
 	seed := f.widenSeed(n, ann, &exp)
+	widened := exp // nil, or the type a gem's new Array is stored as (widenFreshSeed)
 	exp = f.wideLocal(n, ann, exp)
 	if r, ok := n.Value.(*parser.LocalVariableReadNode); ok && r.Name == n.Name && f.erbDepth > 0 { // `x = x` declares x for the template's parse: a no-op
 		if v := f.visibleLocal(n.Name); v != nil {
@@ -356,6 +360,9 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 		return expr{x: nil, typ: TNil{}, done: true} // declared later in the def: not in scope here
 	}
 	val := f.localWriteValue(n, ann, exp)
+	if _, call := n.Value.(*parser.CallNode); call && !known && widened != nil && f.lenient() && ann == nil && f.freshContainer(n.Value) {
+		val = f.freshAs(n.Value, val, widened)
+	}
 	if val.noreturn { // `x = raise "e"`: x still needs a Go type for the (unreachable) code after
 		t := exp
 		if t == nil {
@@ -464,6 +471,12 @@ func constPath(path string) parser.Node {
 	}
 	return n
 }
+
+// boxedNode is its node's value as an untyped one.
+type boxedNode struct{ parser.Node }
+
+func (x *boxedNode) CompactChildNodes() []parser.Node { return []parser.Node{x.Node} }
+func (x *boxedNode) ChildNodes() []parser.Node        { return []parser.Node{x.Node} }
 
 // exprNode carries an already generated expression where a node is
 // expected (wrapper arguments).

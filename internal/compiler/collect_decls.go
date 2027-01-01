@@ -748,7 +748,7 @@ func singletonSelf(n parser.Node) bool {
 func (c *Compiler) collectSingletonClass(ctx context.Context, f *File, cls *Class, n *parser.SingletonClassNode, scope []*Class) {
 	if _, ok := n.Expression.(*parser.SelfNode); !ok || cls == nil {
 		target, _ := c.lookupConst(f, n.Expression, scope) // `class << Section`: that class's singleton, from wherever it is opened
-		if target == nil || cls == nil {
+		if target == nil {
 			c.errorf(f, n, "only `class << self` or `class << Const` in a class or module body is supported")
 		}
 		cls = target
@@ -764,8 +764,16 @@ func (c *Compiler) collectSingletonClass(ctx context.Context, f *File, cls *Clas
 		switch s := s.(type) {
 		case *parser.IfNode, *parser.UnlessNode: // `alias new! new unless method_defined? :new!`: the taken branch, in place, as a class body's
 			queue = append(slices.Clip(c.classBodyBranch(f, s, scope)), queue...)
+		case *parser.UndefNode: // ponytail: the class method stays; the class body called it above (mime-types' `column`)
+			if !c.gemFile(f) {
+				c.errorf(f, s, "`undef` in `class << self` is not supported")
+			}
+			c.warn(f, s, "`undef` in `class << self` is skipped: the method still answers")
 		case *parser.ClassVariableWriteNode: // Ruby looks past the singleton class: the variable is the enclosing class's
 			c.scanAnon(ctx, f, s.Value, scope)
+			if len(scope) == 0 {
+				c.errorf(f, s, "a class variable in a top-level `class << Const` is not supported")
+			}
 			c.addClassVar(f, scope[len(scope)-1], s, scope)
 		case *parser.DefNode:
 			if s.Receiver != nil {

@@ -1560,3 +1560,68 @@ func rbParagraphEnd(s string) (int, int) {
 	}
 	return -1, 0
 }
+
+// rbOutBuf is what `io.read(n, buf)` leaves in buf: what it read, or nothing at the end of the file, where the read is nil.
+func rbOutBuf(got *String) String {
+	if got == nil {
+		return ""
+	}
+	return *got
+}
+
+// rbOutBufAny is rbOutBuf for a reader of no known class.
+func rbOutBufAny(got any) any {
+	if got == nil {
+		return String("")
+	}
+	return got
+}
+
+// rbStrObj is an object of a program's String subclass, whose text an edit replaces.
+type rbStrObj interface {
+	rbStrGet() String
+	rbStrSet(s String)
+}
+
+// rbNewArrayDyn is Array.new on a class only the run knows (`x.class.new`).
+func rbNewArrayDyn(args []any) any {
+	blk, args := rbPopBlock(args)
+	rbArity(len(args), 0, 2)
+	if len(args) == 0 {
+		return &Array[any]{}
+	}
+	if from, ok := args[0].(Array_Any); ok && len(args) == 1 {
+		return &Array[any]{s: append([]any(nil), from._ToAny().s...)}
+	}
+	n := rbAs[Integer](args[0], "Integer")
+	if n < 0 {
+		panic(NewArgumentError(Ref(String("negative array size"))))
+	}
+	if rbAllocTooBig(int(n), 16) {
+		panic(NewArgumentError(Ref(String("array size too big"))))
+	}
+	out := &Array[any]{s: make([]any, n)}
+	for i := range out.s {
+		switch {
+		case blk != nil:
+			out.s[i] = blk.fn(Integer(i))
+		case len(args) == 2:
+			out.s[i] = args[1]
+		}
+	}
+	return out
+}
+
+// rbNewHashDyn is Hash.new on a class only the run knows.
+func rbNewHashDyn(args []any) any {
+	blk, args := rbPopBlock(args)
+	rbArity(len(args), 0, 1)
+	h := NewHash[any, any]()
+	switch {
+	case blk != nil:
+		h.defProc = func(owner *Hash[any, any], k any) any { return blk.fn(owner, k) }
+	case len(args) == 1:
+		h.hasDef, h.defVal = true, args[0]
+	}
+	return h
+}

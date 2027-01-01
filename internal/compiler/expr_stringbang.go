@@ -36,6 +36,9 @@ func parenWrite(n parser.Node) *parser.LocalVariableWriteNode {
 // genStringBang compiles a String bang method (and <<) on a local in a gem file as a rebinding of that local
 // (decision 172): Strings stay values (decision 136), and `x.sub!(a, b)` is `x = x.sub(a, b)`, nil when unchanged.
 func (f *fctx) genStringBang(n *parser.CallNode) (expr, bool) { //nolint:cyclop,gocognit // one step per receiver shape
+	if e, ok := f.strObjBang(n); ok {
+		return e, true
+	}
 	if e, ok := f.userAppend(n); ok {
 		return e, true
 	}
@@ -429,6 +432,127 @@ func (f *fctx) untypedIndexSet(n *parser.CallNode, lv parser.Node, write func(ex
 // String, the call as before on anything else.
 func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString func(sv string) (expr, bool)) expr {
 	x := f.genExpr(lv, nil)
+	if f.noStrObj || !f.c.hasStrObjs() {
+		return f.plainStringEdit(n, x, onString)
+	}
+	res, obj := f.newTmp(), f.newTmp()
+	f.varDecl(res, "any", nil)
+	f.openIf(define([]ast.Expr{id(obj), id("ok")}, assertX(x.x, "rbStrObj")), leaf("ok"))
+	f.indent++
+	saved := f.enterBlock()
+	if r, ok := f.strObjEdit(n, id(obj)); ok {
+		f.assignTo(goExpr(res), r)
+	} else {
+		f.exprStmt(noMethod(n.Name, x.x))
+	}
+	f.leaveBlock(saved)
+	f.indent--
+	f.elseBlock()
+	f.indent++
+	saved = f.enterBlock()
+	f.noStrObj = true
+	f.assignTo(goExpr(res), f.plainStringEdit(n, x, onString).x)
+	f.noStrObj = false
+	f.leaveBlock(saved)
+	f.indent--
+	f.closeBlock()
+	f.emitStmtNote(assign([]ast.Expr{id("_")}, id(res)), "a statement's edit has no reader")
+	return expr{x: goExpr(res), typ: TAny{}}
+}
+
+// hasStrObjs reports a program with a String subclass: an untyped receiver may be an object of it.
+func (c *Compiler) hasStrObjs() bool {
+	return slices.ContainsFunc(c.classList, c.isStrObj)
+}
+
+// isStrObj reports a program's class below String: a struct holding its text (decision 202).
+func (c *Compiler) isStrObj(cls *Class) bool {
+	return cls != nil && cls.metaOf == nil && cls.File != nil && !cls.File.isPrelude() && cls.isSubclassOf(c.classes["String"])
+}
+
+// strObjBang is an edit of an object of the program's String subclass (ruby-progressbar's Format::String, or self in
+// one): its text is replaced in the object, for every holder, as MRI does (decision 662).
+func (f *fctx) strObjBang(n *parser.CallNode) (expr, bool) {
+	if !strEditName(f.c, n.Name) || n.IsSAFE_NAVIGATION() || !f.c.hasStrObjs() {
+		return expr{}, false
+	}
+	recv, t := n.Receiver, f.selfType
+	if recv != nil {
+		t = f.chainType(recv)
+	}
+	cls := classOf(t)
+	if !f.c.isStrObj(cls) || isOpt(t) || cls.lookup(n.Name) != nil {
+		return expr{}, false
+	}
+	if recv == nil {
+		recv = &parser.SelfNode{Location: n.Location}
+	}
+	at, obj := f.newTmp(), f.newTmp()
+	f.define(goExpr(at), nodeOf(f.genExpr(recv, nil)))
+	f.define(goExpr(obj), &ast.TypeAssertExpr{X: goCall("any", "", id(at)), Type: id("rbStrObj")})
+	r, ok := f.strObjEdit(n, id(obj))
+	if !ok {
+		f.errorf(n, "%s on a String subclass is not supported with these arguments", n.Name)
+	}
+	if n.Name == "slice!" {
+		return expr{x: r, typ: TAny{}}, true
+	}
+	self := expr{x: id(at), typ: t}
+	if !strings.HasSuffix(n.Name, "!") {
+		return self, true
+	}
+	opt := TOpt{Elem: t}
+	res := f.newTmp()
+	f.varDecl(res, f.c.goType(opt), nil)
+	f.emitTree(ifThen(nil, binX(r, token.NEQ, leaf("nil")), &ast.AssignStmt{Lhs: []ast.Expr{id(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(n, self, opt)}}))
+	return expr{x: id(res), typ: opt}, true
+}
+
+// strEditName reports a String method that edits its receiver.
+func strEditName(c *Compiler, name string) bool {
+	return strAppendNames[name] || strInserts[name] || name == "replace" || name == "clear" || name == "[]=" ||
+		strings.HasSuffix(name, "!") && c.classes["String"].lookup(strings.TrimSuffix(name, "!")) != nil
+}
+
+// strObjEdit generates the edit n of the text obj, an rbStrObj, holds. Its value, as an untyped one: what slice! cut,
+// obj or nil for another bang, obj for the rest.
+func (f *fctx) strObjEdit(n *parser.CallNode, obj ast.Expr) (ast.Expr, bool) {
+	str := f.cls("String")
+	was := f.newTmp()
+	f.define(goExpr(was), methodCall(obj, "rbStrGet"))
+	f.discardStmt(id(was)) // an edit that replaces the whole text reads none of it
+	var r expr
+	ok := false
+	edit := func() {
+		r, ok = f.stringBangOn(n, &exprNode{Node: n.Receiver, e: expr{x: id(was), typ: str}}, func(e expr) { f.exprStmt(methodCall(obj, "rbStrSet", f.coerce(n, e, str))) })
+	}
+	if f.lenient() {
+		if f.tryClean(edit) != nil {
+			return nil, false
+		}
+	} else {
+		edit()
+	}
+	if !ok {
+		return nil, false
+	}
+	if n.Name == "slice!" {
+		return f.coerce(n, r, TAny{}), true
+	}
+	if !strings.HasSuffix(n.Name, "!") {
+		if r.x != nil {
+			f.discardStmt(r.x)
+		}
+		return goCall("any", "", obj), true
+	}
+	res := f.newTmp()
+	f.varDecl(res, "any", nil)
+	f.emitTree(ifThen(nil, binX(r.x, token.NEQ, leaf("nil")), &ast.AssignStmt{Lhs: []ast.Expr{id(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{obj}}))
+	return id(res), true
+}
+
+// plainStringEdit is untypedStringEdit's edit of x, which is no String subclass's object.
+func (f *fctx) plainStringEdit(n *parser.CallNode, x expr, onString func(sv string) (expr, bool)) expr {
 	res, sv := f.newTmp(), f.newTmp()
 	f.varDecl(res, "any", nil)
 	f.openIf(define([]ast.Expr{id(sv), id("ok")}, assertX(x.x, "String")), leaf("ok"))
@@ -662,7 +786,14 @@ func (f *fctx) genOutBuffer(n *parser.CallNode) (expr, bool) {
 	got := f.genExpr(&call, nil)
 	tmp := f.newTmp()
 	f.define(goExpr(tmp), nodeOf(got))
-	write(expr{x: goExpr(tmp), typ: got.typ})
+	filled := expr{x: goExpr(tmp), typ: got.typ}
+	switch str := f.cls("String"); { // at the end of the file the read is nil and MRI leaves the buffer empty
+	case typeEq(got.typ, TOpt{Elem: str}):
+		filled = expr{x: goCall("rbOutBuf", "", goIdentOr(tmp)), typ: str}
+	case isAny(got.typ):
+		filled.x = goCall("rbOutBufAny", "", goIdentOr(tmp))
+	}
+	write(filled)
 	if _, local := buf.(*parser.LocalVariableReadNode); local { // read after, so the rebinding counts as used (SA4006)
 		f.discardStmt(xOf(f.genExpr(buf, nil)))
 	}

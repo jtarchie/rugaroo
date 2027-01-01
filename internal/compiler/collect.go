@@ -61,6 +61,13 @@ func (c *Compiler) collect(ctx context.Context, f *File) {
 				c.collectClass(ctx, f, n, nil)
 			case *parser.ModuleNode:
 				c.collectModule(ctx, f, n, nil)
+			case *parser.SingletonClassNode: // `class << Diff::LCS` outside its module (diff-lcs)
+				if target, _ := c.lookupConst(f, n.Expression, nil); target == nil {
+					c.addMainStmt(f, n)
+					return
+				}
+				c.scanAnon(ctx, f, n.Body, nil)
+				c.collectSingletonClass(ctx, f, nil, n, nil)
 			case *parser.DefNode:
 				c.collectTopDef(f, n)
 				c.scanDefBody(ctx, f, n.Body, nil)
@@ -83,6 +90,12 @@ func (c *Compiler) collect(ctx context.Context, f *File) {
 				if mf, v := c.collectMacroConst(ctx, f, n.Value, nil); mf != f {
 					c.addConstAt(mf, v, c.declName(f, n.Target, nil), v, nil)
 					return
+				}
+				if parent, _ := c.lookupConst(f, n.Target.Parent, nil); parent != nil && n.Target.Name != nil && !f.isPrelude() { // `MIME::Types::Cache = Struct.new(:version, :data)`: as inside the module
+					if call, kind := c.valueClassAt(f, n.Value, nil); call != nil {
+						c.collectValueClass(ctx, f, &parser.ConstantWriteNode{Location: n.Location, Name: *n.Target.Name, NameLoc: n.Target.NameLoc, Value: n.Value, OperatorLoc: n.OperatorLoc}, call, kind, []*Class{parent})
+						return
+					}
 				}
 				c.scanAnon(ctx, f, n.Value, nil)
 				c.addConstAt(f, n, c.declName(f, n.Target, nil), n.Value, nil)

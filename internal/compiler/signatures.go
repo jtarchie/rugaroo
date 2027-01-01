@@ -554,8 +554,12 @@ func (c *Compiler) inferRet(m *Method) {
 	m.recursed = false
 	c.retStack = append(c.retStack, m)
 	defer func() { m.inferring = false; c.retStack = c.retStack[:len(c.retStack)-1] }()
-	if c.inheritsRet(m) {
+	inherits := c.inheritsRet(m)
+	if inherits {
 		c.inferRet(m.inherited)
+		inherits = !c.nilHook(m.inherited)
+	}
+	if inherits {
 		m.Ret = m.inherited.Ret
 		if m.Kind != kindDef || !c.gemFile(m.File) || !namesStruct(m.Ret) && !m.inherited.openedRet {
 			return
@@ -1339,10 +1343,13 @@ func (c *Compiler) checkKeywordSig(m *Method) {
 func (c *Compiler) typeAbstracts() {
 	for _, k := range c.classList {
 		for _, m := range k.MethodList {
-			if !m.inferRet || m.slotOwn != nil || m.Kind != kindDef || !c.gemFile(m.File) || !onlyRaises(m.Node) && !onlyLiteral(m.Node) {
+			if !m.inferRet || m.slotOwn != nil || m.Kind != kindDef || !c.gemFile(m.File) || !onlyRaises(m.Node) && !onlyLiteral(m.Node) && !c.nilHook(m) {
 				continue
 			}
 			ret := c.literalType(m.Node) // the parent's own answer (nil, or `def arity = 1`'s Integer) stays one
+			if ret == nil && !onlyRaises(m.Node) {
+				ret = TNil{}
+			}
 			for _, cls := range c.classList {
 				if cls == k || !cls.isSubclassOf(k) && !slices.Contains(cls.ancestors(), k) {
 					continue
@@ -1364,6 +1371,12 @@ func (c *Compiler) typeAbstracts() {
 			}
 		}
 	}
+}
+
+// nilHook reports a gem's inferred method that answers nil by more than a literal (chronic's `def this(pointer) =
+// (raise "..." unless @now)`) and whose name something calls for its value: its overrides answer for themselves.
+func (c *Compiler) nilHook(m *Method) bool {
+	return m != nil && m.inferRet && m.Kind == kindDef && m.Node != nil && c.gemFile(m.File) && isNil(m.Ret) && c.overrideRead(slotName(m))
 }
 
 // onlyLiteral reports a def whose body is empty or one literal: a placeholder its overrides fill with other kinds
@@ -1462,7 +1475,7 @@ func protoOptShape(m *Method) bool {
 	if m.Name != "to_s" && m.Name != "inspect" || m.File == nil || m.File.isPrelude() || len(m.Params) == 0 || m.Block != nil || m.generic() {
 		return false
 	}
-	return !slices.ContainsFunc(m.Params, func(p Param) bool { return p.Default == nil || p.Rest || p.Keyword || p.KwRest })
+	return !slices.ContainsFunc(m.Params, func(p Param) bool { return p.Default == nil && !p.Rest && !p.KwRest })
 }
 
 // genericCandidates are the user parameters whose calls disagree after inference (decision 503): typed as a union, or

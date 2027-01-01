@@ -31,7 +31,7 @@ var floatResults = map[string]map[string]bool{
 
 // newCollections are core methods that answer a new Array, Hash or Set nothing else holds.
 var newCollections = setOf("new", "[]", "+", "-", "*", "|", "&", "^", "dup", "clone", "map", "collect", "flat_map", "select", "filter", "reject", "sort", "sort_by",
-	"reverse", "rotate", "uniq", "compact", "flatten", "take", "drop", "merge", "to_a", "to_set", "to_h", "transform_values", "union", "Array")
+	"reverse", "rotate", "uniq", "compact", "flatten", "take", "drop", "merge", "to_a", "to_set", "to_h", "transform_values", "union", "Array", "split", "keys", "values", "scan", "chars", "lines")
 
 // selfAnswers are the mutators whose value is their receiver.
 var selfAnswers = setOf("<<", "push", "append", "unshift", "prepend", "insert", "concat", "replace", "fill", "map!", "collect!", "add", "merge", "merge!", "update", "clear")
