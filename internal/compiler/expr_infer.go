@@ -663,7 +663,7 @@ func (f *fctx) noteConv(n parser.Node, x ast.Expr) ast.Expr {
 	if f.pass == 1 && f.convs != nil {
 		f.convs[n.GetLocation().StartOffset] = true
 	}
-	if f.pass == 2 && f.c.convs != nil && (f.storing > 0 || !f.lenient()) {
+	if f.pass == 2 && f.c.convs != nil && (f.storing > 0 || !f.lenient()) && !f.openStore.takes(n) {
 		// keyed by what it converts to as well: the untyped baseline's rbAs[*Hash[any, any]] at a site is not the typing's
 		// rbAs[*Hash[Symbol, Boolean]] there, which can fail on the Hash's contents (decision 444)
 		target, _, _ := strings.Cut(goRender(x), "(")

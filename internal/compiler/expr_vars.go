@@ -92,7 +92,10 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	val, to := f.checkFrozen(n, val, iv)
 	code := f.ivarCode(iv)
 	f.storing++
+	saved := f.openStore
+	f.openStore = f.openIvarStore(n, iv)
 	f.assignTo(to, f.coerceSite("ivar "+iv.Name, n, val, iv.Type))
+	f.openStore = saved
 	f.storing--
 	f.markIvar(iv)
 	return f.ivarWritten(n, iv, val, code)

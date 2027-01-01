@@ -432,6 +432,7 @@ type refineState struct {
 	noNilDefer          bool                        // options.noNilDefer
 	keptOpen            map[string]bool             // options.KeptOpen
 	openTyped           map[string]Type             // the ivars openIvarType typed, by Class@name
+	openTrying          map[*Ivar]Type              // those refineIvars is trying
 	openUsed            *[]string                   // options.openUsed
 	openVetoed          *[]string                   // options.openVetoed
 	noFloatWiden        bool                        // options.NoFloatWiden

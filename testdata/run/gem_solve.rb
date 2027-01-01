@@ -24,3 +24,9 @@ p SolveEnv.new.run
 
 require "solve_named"
 p SolveNamed.render(SolveNamed.build, :Plain) { :extra }
+
+require "solve_setter"
+p SolveSetter::Work.new(%w[a b c]).wrap, SolveSetter::Work.new(%w[a]).rows, SolveSetter::Work.new(%w[a b]).either
+p SolveSetter::Work.new(%w[a b]).copy(SolveSetter::Node.new("other")), SolveSetter::Work.new(%w[a b a]).split
+show = SolveSetter::Show.new
+p show.call(:plain, SolveSetter::Node.new("n")), show.call(:loud, SolveSetter::Node.new("m"))
