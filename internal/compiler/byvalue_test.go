@@ -46,3 +46,34 @@ func TestStructSetterType(t *testing.T) {
 		t.Fatalf("want %q in the generated Go", want)
 	}
 }
+
+// A rescue that only reads its exception records no backtrace, where one that hands it on does (decision 343); a catch is
+// typed by its block and its tag's throws (decision 666).
+func TestRescueAndCatchShapes(t *testing.T) {
+	t.Parallel()
+	const capture, typed = "r_ = rbCaptureBacktrace(r_)", "n := Integer(0)"
+	const count = "n = 0\n3.times { |i| n += catch(:t) { throw :t, i if i > 1; 0 } }\np n\n"
+	for name, tc := range map[string]struct {
+		src, want string
+		has       bool
+	}{
+		"reads":      {"begin\n  Integer(\"x\")\nrescue ArgumentError => e\n  puts e.message, \"#{e}\"\nend\n", capture, false},
+		"hands_on":   {"begin\n  Integer(\"x\")\nrescue ArgumentError => e\n  p e\nend\n", capture, true},
+		"read_later": {"begin\n  Integer(\"x\")\nrescue ArgumentError => e\n  puts e.message\nend\np e\n", capture, true},
+		"backtrace":  {"begin\n  Integer(\"x\")\nrescue ArgumentError => e\n  puts e.backtrace&.size\nend\n", capture, true},
+		"held":       {"x = ArgumentError.new\nbegin\n  raise x\nrescue ArgumentError => e\n  puts e.message\nend\n", capture, true},
+		"catch":      {count, typed, true},
+		"catch_open": {count + "def toss(tag) = throw(tag)\ntoss(:t) if n > 99\n", typed, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, _, err := CompileWithWarnings(context.Background(), os.DirFS("../.."), "main.rb", []byte(tc.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(out), tc.want) != tc.has {
+				t.Fatalf("%q in the generated Go: want %v", tc.want, tc.has)
+			}
+		})
+	}
+}

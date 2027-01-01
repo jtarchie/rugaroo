@@ -216,7 +216,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{leaf("r_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("recover", "")}}, &ast.BinaryExpr{X: leaf("r_"), Op: token.NEQ, Y: leaf("nil")})
 			f.indent++
 			for rc := n.RescueClause; rc != nil; rc = rc.Subsequent {
-				if rc.Reference != nil || readsErrorInfo(rc.Statements) { // `=> e` or $! may ask for its backtrace: record the frames now (decisions 106, 414)
+				if f.clauseKeeps(rc) { // `=> e` or $! may ask for its backtrace: record the frames now (decisions 106, 343, 414)
 					f.assignTo(leaf("r_"), goCall("rbCaptureBacktrace", "", leaf("r_")))
 					break
 				}

@@ -40,7 +40,8 @@ machine's rouge 5.1.0, which rugaroo does not compile (decision 145).
 - **Against rugaroo before its gem-typing work** (commit 66601e72, timed in the same session, 23 rows): 0.81s against 0.86s, and the
   difference is `mutex` and `queue`, which vary from run to run; without `mutex` it is 0.65s against 0.66s. That work was for typing, and it did not change these rows.
 - **Slower than MRI:** `mutex`, 0.16s against 0.15s.
-- **Lost ground against MRI since 2026-11-22:** `exceptions`, 2.5x then and 1.7x now. The build from before the gem work has the same time.
+- **Lost ground against MRI since 2026-11-22:** `exceptions`, 2.5x then and 1.7x in this table. Fixed later that day (decisions 343, 666): 0.050s against
+  MRI's 0.11s, 2.2x, and the same time as the November compiler's build on this machine. The table and its totals are from before the fix.
 
 ## 2026-11-22, with spinel and Crystal
 
