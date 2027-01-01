@@ -223,8 +223,12 @@ type tableInputs struct {
 }
 
 func (c *Compiler) tableInputs() tableInputs {
+	procTypes := len(c.procTypes)
+	if c.dynEvery { // already that recompile: a Proc type the tables themselves note is in the late proc tables (public_suffix)
+		procTypes = 0
+	}
 	return tableInputs{
-		argBoxes: len(c.argBoxes), boxes: len(c.boxes), procTypes: len(c.procTypes),
+		argBoxes: len(c.argBoxes), boxes: len(c.boxes), procTypes: procTypes,
 		pkgVars: len(c.pkgVars), strLits: len(c.strLits), optConv: len(c.optConv),
 		classOf: c.classOf, dynEvery: c.dynEvery, respondEvery: c.respondEvery, callable: c.callable != nil,
 		dynEach: c.dynEach, reqTab: c.needRequireTable,

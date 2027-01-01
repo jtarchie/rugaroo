@@ -354,7 +354,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 			// a gem's `rescue ::Bundler::GemfileNotFound` of a library the program never loads (rubocop's Lockfile): MRI
 			// reads the constant only when an exception reaches the clause, and raises NameError there (decision 444)
 			f.c.warn(f.f, ex, "uninitialized constant %s: raises NameError if an exception reaches this rescue", f.f.text(ex.GetLocation()))
-			conds = append(conds, goCall("rbRescueMissing", "", strLit(f.f.text(ex.GetLocation()))))
+			conds = append(conds, goCall("rbRescueMissing", "", strLit(f.f.text(f.firstMissing(ex).GetLocation()))))
 			classes = append(classes, f.c.classes["Exception"])
 			continue
 		}

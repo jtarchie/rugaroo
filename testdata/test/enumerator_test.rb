@@ -1659,5 +1659,9 @@ module EnumeratorTests
       assert_equal [[1, 0], [2, 1]], got
       assert_equal 1, e.next if e.is_a?(Enumerator)
     end
+
+    def test_select_without_a_block_paired_with_its_index
+      assert_equal [["bb", 1], ["a", 0]], %w[a bb].select.each_with_index.sort_by { |_, i| -i }
+    end
   end
 end

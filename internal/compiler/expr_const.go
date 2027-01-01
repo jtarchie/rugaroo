@@ -344,6 +344,23 @@ func (f *fctx) constMissing(n parser.Node) string {
 	return r.Name
 }
 
+// firstMissing is the part of the constant path n that Ruby fails on: `Zlib::Nope` in `Zlib::Nope::Error`.
+func (f *fctx) firstMissing(n parser.Node) parser.Node {
+	path, ok := n.(*parser.ConstantPathNode)
+	if !ok || path.Parent == nil {
+		return n
+	}
+	known := true
+	_ = catchCompileError(func() {
+		cls, k := f.c.lookupConst(f.f, path.Parent, f.lex)
+		known = cls != nil || k != nil
+	})
+	if known {
+		return n
+	}
+	return f.firstMissing(path.Parent)
+}
+
 // metaOfType returns the metaclass a receiver type denotes, if any.
 func (f *fctx) metaOfType(t Type) *Class {
 	switch t := t.(type) {

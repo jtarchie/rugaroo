@@ -11,6 +11,25 @@ module CoreSubclassTests
     def own = "own #{size}"
   end
 
+  class Shouting < String
+    def shout
+      upcase!
+      self << "!"
+    end
+  end
+
+  class KwShown
+    def to_s(**opts) = "k#{opts.size}"
+  end
+
+  class KeyShown
+    def to_s(depth: 1) = "d#{depth}"
+  end
+
+  class RestShown
+    def to_s(*rest) = "r#{rest.size}"
+  end
+
   class Loud < String
     def +(other) = "loud"
     def size = 99
@@ -297,7 +316,7 @@ module CoreSubclassTests
       assert_equal 1, one(**opts)
       assert_equal [1, 2, {}], named(**opts)
       opts[:z] = 3
-      assert_equal [1, 2, {z: 3}], named(**opts)
+      assert_equal [1, 2, { z: 3 }], named(**opts)
       assert_equal "unknown keyword: :z", assert_raises(ArgumentError) { one(**opts) }.message
     end
   end
@@ -580,6 +599,55 @@ module CoreSubclassTests
       assert_equal %w[a aa b], [loose(Str.new("b")), loose(Str.new("a")), loose("aa")].sort.map(&:to_s)
       assert_equal 1, loose(Str.new("b")) <=> loose(Str.new("a"))
       assert loose(Str.new("b")) < loose(Str.new("c"))
+    end
+
+    # Decision 662: an edit changes the object, for every name it has.
+    def test_a_string_subclass_edited_in_place
+      s = Str.new("a-b")
+      same = s
+      assert_same s, s.upcase!
+      assert_nil s.upcase!
+      assert_same s, s << "c" << "d"
+      assert_equal "A-Bcd", same.to_s
+      s.sub!("-", "+")
+      s.insert(1, "_")
+      assert_equal "A_+", s.slice!(0, 3)
+      s[0] = "x"
+      assert_equal "xcd", same.to_s
+      s.replace("new")
+      s.prepend("a ")
+      assert_equal "a new", same.to_s
+      s.clear
+      assert_equal 0, same.size
+      assert_raises(FrozenError) { s.freeze << "q" }
+    end
+
+    # The compile doubled its work per link, and did not finish.
+    def test_a_long_chain_of_appends
+      s = Str.new("a")
+      s << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b"
+      t = +"a"
+      t << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b" << "b"
+      assert_equal ["a#{"b" * 30}"] * 2, [s.to_s, t]
+    end
+
+    def test_self_edited_in_a_string_subclass
+      s = Shouting.new("hey")
+      assert_same s, s.shout
+      assert_equal "HEY!", s.to_s
+    end
+
+    def test_new_on_a_core_class_found_at_run_time
+      assert_equal [[], "", {}], [[1], "s", { a: 1 }].map { |v| v.class.new }
+      kinds = [Array, Hash] #: Array[untyped]
+      assert_equal [0, 0], kinds[0].new(2, 0)
+      assert_equal [1], kinds[0].new([1])
+      assert_equal 5, kinds[1].new(5)[:none]
+      assert_raises(ArgumentError) { kinds[0].new(-1) }
+    end
+
+    def test_to_s_with_only_optional_arguments
+      assert_equal "k0 d1 r0", [KwShown.new, KeyShown.new, RestShown.new].join(" ")
     end
   end
 end

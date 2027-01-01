@@ -144,9 +144,18 @@ func (c *Compiler) addForwarderSig(ctx context.Context, a pendingAlias, sig, res
 
 // addForwarder defines the alias's new name as `def new<rest>`, on the alias's own line.
 func (c *Compiler) addForwarder(ctx context.Context, a pendingAlias, rest string) {
+	if head, body, ok := strings.Cut(rest, " = "); ok && setterName(a.newName) { // Ruby refuses an endless setter
+		rest = head + "; " + body + "; end"
+	}
 	src := "def " + a.newName + rest + "\n"
 	sf, def := c.synthDef(ctx, a.f, a.n, "alias "+a.newName, src, synthOpt{Origin: originSource, Pad: max(a.f.line(a.n.GetLocation().StartOffset)-1, 0)})
 	c.addDef(sf, a.cls, def, false, nil)
+}
+
+// setterName reports `x=` or `[]=`, not a comparison (`==`, `<=`, `!=`).
+func setterName(name string) bool {
+	base, ok := strings.CutSuffix(name, "=")
+	return ok && (base == "[]" || isIdentMethod(base))
 }
 
 func (c *Compiler) copyAlias(cls *Class, old *Method, nn string) *Method {
@@ -223,7 +232,8 @@ func (c *Compiler) inlineSig(f *File, line int) (string, bool) {
 	if c.gemFile(f) && f.sigLines(line) > 1 {
 		return "", false
 	}
-	return f.sigComment(line)
+	sig, ok := f.sigComment(line)
+	return sig, ok && (sig != "" || !c.gemFile(f)) // a gem's `#|` arm of an attribute's type (zeitwerk) says nothing either
 }
 
 // defInlineSig gives m its `#:` signature; stacked lines on a user def are overloads (decision 580).

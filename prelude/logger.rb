@@ -45,6 +45,25 @@ class Logger < Object
     end
   end
 
+  # MRI's wrapper of the io: a program's subclass is a device of its own, assigned to @logdev (mime-types). A Logger here
+  # holds the io itself.
+  class LogDevice < Object
+    attr_reader :dev #: untyped
+
+    #: (?untyped) -> void
+    def initialize(log = nil)
+      @dev = log
+    end
+
+    # @dynamic
+    #: (untyped) -> untyped
+    def write(message) = @dev.write(message)
+
+    # @dynamic
+    #: () -> untyped
+    def close = @dev.close
+  end
+
   #: (untyped, ?level: untyped, ?progname: String?, ?formatter: ((^(String, Time, String?, untyped) -> String) | Logger::Formatter)?, ?datetime_format: String?) -> void
   def initialize(logdev, level: DEBUG, progname: nil, formatter: nil, datetime_format: nil)
     @level = DEBUG
@@ -52,7 +71,7 @@ class Logger < Object
     @progname = progname
     @formatter = formatter
     @datetime_format = datetime_format
-    @io = logdev.is_a?(String) ? File.new(logdev, "a") : logdev
+    @logdev = logdev.is_a?(String) ? File.new(logdev, "a") : logdev
   end
 
   #: (((^(String, Time, String?, untyped) -> String) | Logger::Formatter)?) -> void
@@ -81,7 +100,7 @@ class Logger < Object
 
   #: () { () -> untyped } -> bool
   def __debug_block
-    return true if @io.nil? || DEBUG < @level
+    return true if @logdev.nil? || DEBUG < @level
 
     __write_entry(DEBUG, yield, @progname)
     true
@@ -92,7 +111,7 @@ class Logger < Object
 
   #: () { () -> untyped } -> bool
   def __info_block
-    return true if @io.nil? || INFO < @level
+    return true if @logdev.nil? || INFO < @level
 
     __write_entry(INFO, yield, @progname)
     true
@@ -103,7 +122,7 @@ class Logger < Object
 
   #: () { () -> untyped } -> bool
   def __warn_block
-    return true if @io.nil? || WARN < @level
+    return true if @logdev.nil? || WARN < @level
 
     __write_entry(WARN, yield, @progname)
     true
@@ -114,7 +133,7 @@ class Logger < Object
 
   #: () { () -> untyped } -> bool
   def __error_block
-    return true if @io.nil? || ERROR < @level
+    return true if @logdev.nil? || ERROR < @level
 
     __write_entry(ERROR, yield, @progname)
     true
@@ -125,7 +144,7 @@ class Logger < Object
 
   #: () { () -> untyped } -> bool
   def __fatal_block
-    return true if @io.nil? || FATAL < @level
+    return true if @logdev.nil? || FATAL < @level
 
     __write_entry(FATAL, yield, @progname)
     true
@@ -136,7 +155,7 @@ class Logger < Object
 
   #: () { () -> untyped } -> bool
   def __unknown_block
-    return true if @io.nil? || UNKNOWN < @level
+    return true if @logdev.nil? || UNKNOWN < @level
 
     __write_entry(UNKNOWN, yield, @progname)
     true
@@ -161,7 +180,7 @@ class Logger < Object
   # @dynamic
   #: () -> nil
   def close
-    io = @io
+    io = @logdev
     return nil unless io
 
     begin
@@ -176,7 +195,7 @@ class Logger < Object
   #: (Integer?, ?untyped, ?String?) -> bool
   def add(severity, msg = nil, progname = nil)
     sev = severity || UNKNOWN
-    return true if @io.nil? || sev < @level
+    return true if @logdev.nil? || sev < @level
 
     if msg.nil?
       __write_entry(sev, progname, @progname)
@@ -202,7 +221,7 @@ class Logger < Object
            when Logger::Formatter then fmtr.call(label, now, progname, msg)
            else fmtr.call(label, now, progname, msg)
            end
-    io = @io
+    io = @logdev
     return unless io
 
     io.write(line)

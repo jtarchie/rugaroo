@@ -235,6 +235,10 @@ func (c *Compiler) emitStrState(cls *Class) {
 	c.decl(c.funcOf(recv, "rbSetFrozen", "", "", "",
 		&ast.AssignStmt{Lhs: []ast.Expr{held}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbStrClone", "", held)}},
 		exprS(own("rbStrFrozen", "true"))), false, "")
+	c.decl(c.funcOf(recv, "rbStrGet", "", "", "String", retX(held)), false, "")
+	c.decl(c.funcOf(recv, "rbStrSet", "", "s String", "",
+		ifThen(nil, goCall("rbStrOwnFrozen", "", held), exprS(goCall("rbFrozenErr", "", id("self")))),
+		&ast.AssignStmt{Lhs: []ast.Expr{held}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbStrClone", "", id("s"))}}), false, "")
 	dup := ast.NewIdent("dup")
 	c.decl(c.funcOf(recv, "_Dup", "", "", "any", define(xs(dup), &ast.StarExpr{X: ast.NewIdent("self")}),
 		&ast.AssignStmt{Lhs: []ast.Expr{selX(dup, superField(cls.Super))}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbStrClone", "", held)}},

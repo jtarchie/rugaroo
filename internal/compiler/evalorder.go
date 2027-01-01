@@ -718,6 +718,26 @@ func (f *fctx) emits(n parser.Node) bool {
 	return out
 }
 
+// missingRecv reports a call on a constant nothing defines (jwt's `OpenSSL::PKey::EC::Point.new(...)`): reading it raises
+// before any argument runs, so none is read ahead.
+func (f *fctx) missingRecv(n parser.Node) bool {
+	c, ok := n.(*parser.CallNode)
+	if !ok {
+		return false
+	}
+	switch c.Receiver.(type) {
+	case *parser.ConstantReadNode, *parser.ConstantPathNode:
+	default:
+		return false
+	}
+	missing := false
+	f.probe(func() {
+		call, ok := f.genExpr(c.Receiver, nil).x.(*ast.CallExpr)
+		missing = ok && isConstReadAny(call.Fun)
+	})
+	return missing
+}
+
 // orderOperands reads into temporaries, in Ruby's order, the operands of n that a later one may change, and leaves
 // those in their place until the function it returns puts n back.
 func (f *fctx) orderOperands(n parser.Node) func() {
@@ -728,7 +748,7 @@ func (f *fctx) orderOperands(n parser.Node) func() {
 		return func() {}
 	}
 	ops := operandsOf(n)
-	if len(ops) < 2 {
+	if len(ops) < 2 || f.missingRecv(n) {
 		return func() {}
 	}
 	inferring := f.discover || f.pass == 1 || f.c.round
@@ -792,6 +812,20 @@ func (f *fctx) held(e expr) ast.Expr {
 // stringEdits are the String methods, `!` ones aside, that change their receiver.
 var stringEdits = setOf("<<", "concat", "append_as_bytes", "prepend", "insert", "replace", "clear", "setbyte", "[]=")
 
+// chainType is the type of n. For `s << a << b` it is that of s, which each `<<` of a core class answers: asking every link
+// doubles the work per link, and 30 links never finished.
+func (f *fctx) chainType(n parser.Node) Type {
+	root := n
+	for c, ok := root.(*parser.CallNode); ok && c.Name == "<<" && c.Receiver != nil && c.Block == nil; c, ok = root.(*parser.CallNode) {
+		root = c.Receiver
+	}
+	t := f.probeType(root, nil)
+	if root == n || isAny(t) || isClass(t, "String") || f.c.isStrObj(classOf(t)) && classOf(t).lookup("<<") == nil {
+		return t
+	}
+	return f.probeType(n, nil)
+}
+
 // editsReceiver: an edit of a String is an assignment to the variable or attribute it is read from (decisions 382, 455),
 // so it needs that place itself; so does an untyped receiver, which may hold a String.
 func (f *fctx) editsReceiver(n *parser.CallNode) bool {
@@ -801,7 +835,7 @@ func (f *fctx) editsReceiver(n *parser.CallNode) bool {
 	if _, ok := f.mapFlattened(n); ok { // an Array, and not one to compile without the flatten!
 		return false
 	}
-	t := stripOpt(f.probeType(n.Receiver, nil))
+	t := stripOpt(f.chainType(n.Receiver))
 	if u, ok := t.(TUnion); ok {
 		return slices.ContainsFunc(u.Members, func(m Type) bool { return isClass(m, "String") })
 	}

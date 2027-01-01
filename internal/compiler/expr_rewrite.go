@@ -389,6 +389,50 @@ func foldBySymbol(n *parser.CallNode, args []parser.Node, sym *parser.SymbolNode
 	return &c
 }
 
+// genDescent is a gem's `keys.inject(tree) { |node, key| node[key] }` (i18n's lookup), which starts from a Hash or Array
+// it did not make and answers what that holds: the accumulator is untyped. A block that hands the accumulator itself
+// back keeps its type.
+func (f *fctx) genDescent(n *parser.CallNode, expected Type) (expr, bool) {
+	args := callArgs(n)
+	blk, ok := n.Block.(*parser.BlockNode)
+	if !ok || n.Name != "inject" && n.Name != "reduce" || n.Receiver == nil || len(args) != 1 || !f.lenient() {
+		return expr{}, false
+	}
+	switch args[0].(type) {
+	case *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode, *parser.CallNode, *parser.SelfNode:
+	default:
+		return expr{}, false
+	}
+	tc, ok := f.probeType(args[0], nil).(TClass)
+	if !ok || f.freshContainer(args[0]) || !tc.C.isSubclassOf(f.c.classes["Hash"]) && !tc.C.isSubclassOf(f.c.classes["Array"]) {
+		return expr{}, false
+	}
+	names := blockParamNames(blk)
+	if st, ok := blk.Body.(*parser.StatementsNode); !ok || len(names) == 0 || handsBack(st.Body, names[0]) {
+		return expr{}, false
+	}
+	call := *n
+	call.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: []parser.Node{&boxedNode{args[0]}}}
+	return f.genCall(&call, expected), true
+}
+
+// handsBack reports a block body that ends in its parameter name, which it never assigns.
+func handsBack(body []parser.Node, name string) bool {
+	last, ok := body[len(body)-1].(*parser.LocalVariableReadNode)
+	if !ok || last.Name != name {
+		return false
+	}
+	return !slices.ContainsFunc(body, func(s parser.Node) bool {
+		written := false
+		walkNode(s, func(x parser.Node) (bool, bool) {
+			w, ok := x.(*parser.LocalVariableWriteNode)
+			written = written || ok && w.Name == name
+			return written, true
+		})
+		return written
+	})
+}
+
 // isFold is `xs.inject { }` or `reduce` with no initial value.
 func isFold(n *parser.CallNode) bool {
 	return (n.Name == "inject" || n.Name == "reduce") && n.Receiver != nil && n.Block != nil && len(callArgs(n)) == 0
@@ -512,6 +556,7 @@ func (f *fctx) genCallForm(n *parser.CallNode, expected Type) (expr, bool) {
 		func() (expr, bool) { return f.genKernelCall(n, expected) },
 		func() (expr, bool) { return f.genMatchSet(n) },
 		func() (expr, bool) { return f.genStringBang(n) },
+		func() (expr, bool) { return f.genDescent(n, expected) },
 		func() (expr, bool) { return f.genBlockCall(n) },
 		func() (expr, bool) { return f.genBareName(n, expected) },
 		func() (expr, bool) { return f.genIndexSplat(n) },

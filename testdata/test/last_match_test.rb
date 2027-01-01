@@ -336,5 +336,12 @@ module LastMatchTests
       assert_equal "axbx", "axbx".scan("x") { |m| seen << m }
       assert_equal ["x", "x"], seen
     end
+
+    def test_a_slice_of_a_match
+      m = "a.b.com".match(/^(.*)\.(com|org)$/)
+      assert_equal ["a.b", "com"], m[1..2] if m
+      assert_equal ["a.b", "com"], m[1, 2] if m
+      assert_nil m[9..] if m
+    end
   end
 end

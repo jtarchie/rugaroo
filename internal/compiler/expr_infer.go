@@ -21,6 +21,11 @@ func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) 
 	if f.blockNewTable(n, ann, *exp) {
 		return f.widenBlockNewSeed(n, exp) // `g = Array.new(n) { [0, 0] }` whose rows are written (decision 551)
 	}
+	if ann == nil && *exp == nil && f.lenient() && f.freshContainer(n.Value) {
+		if _, call := n.Value.(*parser.CallNode); call && f.storesInto(n.Name) {
+			return f.widenFreshSeed(n, exp)
+		}
+	}
 	an, ok := n.Value.(*parser.ArrayNode)
 	if !ok || ann != nil || *exp != nil || len(an.Elements) == 0 || slices.ContainsFunc(an.Elements, func(e parser.Node) bool { _, s := e.(*parser.SplatNode); return s }) {
 		return nil
@@ -60,6 +65,63 @@ func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) 
 		*exp = TClass{C: tc.C, Args: []Type{TClass{C: tc.C, Args: []Type{TAny{}}}}}
 	}
 	return tc.Args[0]
+}
+
+// widenFreshSeed is widenSeed for a gem's `keys = s.split(".")`, a new Array nothing else holds: what the gem then
+// stores in it widens it as it widens a literal (i18n's `keys.map! { |k| k.to_sym }`; decision 662).
+func (f *fctx) widenFreshSeed(n *parser.LocalVariableWriteNode, exp *Type) Type {
+	if r := f.refined[f.localKey(n.Name)]; r != nil {
+		*exp = r
+		return nil
+	}
+	tc, ok := f.probeType(n.Value, nil).(TClass)
+	if !ok || tc.C.RubyName != "Array" || len(tc.Args) != 1 || holdsAny(tc.Args[0]) {
+		return nil
+	}
+	*exp = TClass{C: tc.C, Args: []Type{TAny{}}} // pass 2 with no refined type: its writes did not join
+	if f.pass != 1 {
+		return nil
+	}
+	return tc.Args[0]
+}
+
+// storesInto reports a body that puts elements in the Array local name holds.
+func (f *fctx) storesInto(name string) bool {
+	if f.m == nil || f.m.Node == nil || f.m.Node.Body == nil {
+		return false
+	}
+	found := false
+	walkNode(f.m.Node.Body, func(x parser.Node) (bool, bool) {
+		if call, ok := x.(*parser.CallNode); ok && floatStores["Array"][call.Name] {
+			if lv, ok := call.Receiver.(*parser.LocalVariableReadNode); ok && lv.Name == name {
+				found = true
+			}
+		}
+		return found, true
+	})
+	return found
+}
+
+// noteMapBang records what the block of `x.map! { ... }` puts in an open Array local whose own elements are known.
+func (f *fctx) noteMapBang(n *parser.CallNode) {
+	lv, ok := n.Receiver.(*parser.LocalVariableReadNode)
+	if !ok || n.Name != "map!" && n.Name != "collect!" || f.pass != 1 {
+		return
+	}
+	info := f.localInfo(lv.Name)
+	if info == nil || !info.open || !info.seeded || !isClass(stripOpt(info.typ), "Array") || len(info.elems[0]) == 0 {
+		return
+	}
+	call := *n
+	call.Name = "map"
+	call.Receiver = &exprNode{Node: lv, e: expr{x: id("xs"), typ: TClass{C: f.c.classes["Array"], Args: info.elems[0][:1]}}}
+	var got Type
+	if f.attempt(func() { got = f.probeType(&call, nil) }) != nil {
+		return
+	}
+	if tc, ok := got.(TClass); ok && tc.C.RubyName == "Array" && len(tc.Args) == 1 {
+		info.elems[0] = append(info.elems[0], tc.Args[0])
+	}
 }
 
 // arrayRows reports elements that are all Array literals or locals already typed Array[untyped] (a row held in a
@@ -419,6 +481,7 @@ func (f *fctx) openType(n parser.Node) Type {
 // ivar during discovery (refineIvars).
 func (f *fctx) noteElems(n *parser.CallNode) {
 	if n.Block != nil {
+		f.noteMapBang(n)
 		return
 	}
 	var t Type

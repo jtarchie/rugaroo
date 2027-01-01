@@ -45,6 +45,12 @@ class StringIO < Object
   #: () -> Integer
   def fsync = 0
 
+  #: () -> bool
+  def tty? = false
+
+  #: () -> bool
+  def isatty = false
+
   # ponytail: a String carries no encoding here (decision 136), so there is nothing to set: what is read stays the bytes
   # written, and reports UTF-8 where MRI reports ext. No external_encoding, which would have to answer it.
   #: (untyped, ?untyped) -> self
