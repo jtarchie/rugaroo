@@ -447,6 +447,9 @@ type refineState struct {
 	noSharedArrays      bool                        // options.NoSharedArrays
 	sharedUsed          *bool                       // options.sharedUsed
 	sharedLits          map[litKey]bool             // the mixed literals built as Arrays (decision 656)
+	noIterArrays        bool                        // options.NoIterArrays
+	iterUsed            *bool                       // options.iterUsed
+	iterLits            map[litKey]bool             // those built so because something loops over them (decision 656)
 	sharedChanged       map[sharedPlace]bool        // the parameters whose Array, Hash or Set the program changes
 	setMerged           map[sharedPlace]bool        // the ones it calls merge on, which changes a Set
 	nilDeferUsed        *bool                       // options.nilDeferred: a typing kept by decision 440
@@ -579,6 +582,7 @@ type passState struct {
 	NoNilDefer     bool                // decision 440 off: the recompile after a nil error its dry runs did not see
 	NoFloatWiden   bool                // decision 652 off: the recompile after an error its typings may have made
 	NoSharedArrays bool                // decision 656 off: the recompile after an error its Arrays may have made
+	NoIterArrays   bool                // decision 656 off for the literals a loop reaches, as NoSharedArrays
 	KeptOpen       map[string]bool     // ivars whose element type decision 658 found and code generation could not keep: untyped
 	Generic        map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
 	Instances      []string            // generic instances to create before link, by instKey (decision 308)
@@ -595,6 +599,7 @@ type options struct {
 	openVetoed    []string      // out: those of them the program's Go would copy, or a method would not compile with: the next compile leaves them untyped (decision 658)
 	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 652)
 	sharedUsed    bool          // out: the last compile built a mixed literal as an Array (decision 656)
+	iterUsed      bool          // out: and one only a loop reaches
 	keepTypings   bool          // a compile that may fail (compileUntypedEdits): it never gives up decisions 652 and 656 to succeed
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
 	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
@@ -960,11 +965,22 @@ func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, op
 		if (err == nil || errors.As(err, &ce)) && opts.keepOpen() {
 			continue
 		}
+		if opts.iterUsed && !opts.NoIterArrays && !opts.keepTypings && errors.As(err, &ce) {
+			if opts.env.Timing {
+				fmt.Fprintf(os.Stderr, "rugaroo: compiling again with the mixed literals a loop reaches as tuples (decision 656): %v\n", err)
+			}
+			opts.NoIterArrays, shared = true, err
+			opts.strReset()
+			continue
+		}
 		if opts.sharedUsed && !opts.NoSharedArrays && !opts.keepTypings && errors.As(err, &ce) {
 			if opts.env.Timing {
 				fmt.Fprintf(os.Stderr, "rugaroo: compiling again with every mixed literal a tuple (decision 656): %v\n", err)
 			}
-			opts.NoSharedArrays, shared = true, err
+			opts.NoSharedArrays = true
+			if shared == nil {
+				shared = err
+			}
 			opts.strReset()
 			continue
 		}
@@ -1404,6 +1420,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.keptOpen, c.openVetoed, c.openUsed = opts.KeptOpen, &opts.openVetoed, &opts.openUsed
 	c.noFloatWiden, c.floatWidened = opts.NoFloatWiden, &opts.floatWidened
 	c.noSharedArrays, c.sharedUsed = opts.NoSharedArrays, &opts.sharedUsed
+	c.noIterArrays, c.iterUsed = opts.NoIterArrays, &opts.iterUsed
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.NoNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()
 	c.srcCache, c.disk = opts.fileCache(), opts.disk
