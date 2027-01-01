@@ -413,7 +413,7 @@ func (f *fctx) noteReassign(n parser.Node, name string, info *localInfo, existin
 			f.setAnyOrigin(name, f.localWhy(n, name, "mixed: "+typeString(info.typ)+" / "+typeString(val.typ)))
 			info.typ = TAny{}
 		} else if !isVoid(val.typ) {
-			info.noteWhole(val.typ)
+			info.noteWhole(val.typ, f.lenient())
 			f.errorf(n, "%s is assigned both %s and %s", name, info.typ, val.typ)
 		}
 	}
@@ -424,10 +424,10 @@ func (f *fctx) noteReassign(n parser.Node, name string, info *localInfo, existin
 
 // noteWhole: a container assigned to a local first written `[]` or `{}` says what that literal holds, as a store into it
 // does (`last = []; 3.times { last = sorted(xs) }`): emptyRefinements types it, or the mismatch stands (decision 629).
-func (li *localInfo) noteWhole(t Type) {
+func (li *localInfo) noteWhole(t Type, gem bool) {
 	have, ok1 := stripOpt(li.typ).(TClass)
 	got, ok2 := stripOpt(t).(TClass)
-	if !li.open || li.seeded || !ok1 || !ok2 || have.C != got.C || len(got.Args) == 0 || len(got.Args) > 2 {
+	if gem || !li.open || li.seeded || !ok1 || !ok2 || have.C != got.C || len(got.Args) == 0 || len(got.Args) > 2 {
 		return
 	}
 	for i, a := range got.Args {

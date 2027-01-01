@@ -116,11 +116,11 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 		orig = catchCompileError(func() { run(1) })
 	}
 	for range 8 { // `prev = cur; cur = i` in a loop: cur read as nil before its write, so prev was typed as only ever nil
-		later := f.nilReadTypes(orig != nil)
+		failed := orig != nil && f.c.userFile(f.f) // a gem's locals keep the types they had
+		later := f.nilReadTypes(failed)
 		if later == nil {
 			break
 		}
-		failed := orig != nil
 		restore()
 		f.laterTyped, saved.laterTyped = later, later
 		f.laterHeld = f.laterHeld || failed

@@ -774,7 +774,10 @@ func (c *Compiler) joinReturns(m *Method, ts []Type, ret Type) Type {
 		}
 		ret = j
 	}
-	return eraseUnknown(ret)
+	if !c.userFile(m.File) {
+		return ret
+	}
+	return eraseUnknown(ret) // emptyRet's
 }
 
 // emptyRet is t, the type of the returned value n, its elements not known yet where n is a literal `[]` or `{}`: nothing
@@ -872,6 +875,9 @@ func (c *Compiler) inferRecursive(m *Method, run func(drop bool), ts *[]Type) {
 // graphRet is the first candidate for a recursive method whose returns that do not recurse join to ret, nil or untyped:
 // the type graph's answer, nil where no path returns without recursing, nothing (nil) where the graph has none.
 func (c *Compiler) graphRet(m *Method, ret Type) Type {
+	if !c.userFile(m.File) { // a gem's stays untyped
+		return nil
+	}
 	if c.infer != nil {
 		if t, ok := c.infer.Rets[walkKey(m)]; ok {
 			return c.rehome(t)

@@ -152,6 +152,7 @@ type fctx struct {
 	blockWhy         why                      // RUGAROO_UNTYPED_WHY: the root of the call whose block params are being bound (blockParam)
 	paramWidenWhy    map[string]string        // RUGAROO_UNTYPED_REPORT: the reassignment that widened a parameter (widenParam)
 	targetWhy        why                      // RUGAROO_UNTYPED_REPORT: the root of the value a multiple assignment stores (noteTargetWhy)
+	anyArm           bool                     // dynEnumBlock compiles the block for one class of an untyped receiver: its values are untyped
 	breakCatch       *breakCatch              // the statement call whose closure block `break`s out of it (decision 241)
 	inMarker         bool                     // markerCall's own Boolean arm: past its check (decision 241)
 	scopeRoot        parser.Node              // the method or program body genBody is generating: where an appended local's proof looks (decision 382)

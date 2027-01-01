@@ -491,7 +491,7 @@ func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parse
 	return e
 }
 
-func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr { //nolint:cyclop // one step per case
 	if tc, ok := recv.typ.(TClass); ok && name == "===" && len(args) == 1 && block == nil && tc.C.lookup("===") == nil && tc.C.lookup("==") != nil && tc.C.lookup("method_missing") == nil && tc.C.lookup("__getobj__") == nil {
 		// Object#===: a class without its own case equality compares with == (as `when` does, genWhenTest); one that
 		// forwards what it lacks (method_missing, a Delegator) forwards this too

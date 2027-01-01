@@ -247,7 +247,7 @@ func (s *sharedArrays) walk(file *File, n, scope parser.Node, def string) { //no
 func argPlace(name, i string) string { return name + "#" + i }
 
 // call records a call's own effects: its block's parameters, an element stored in its receiver, and the receiver it changes.
-func (s *sharedArrays) call(file *File, scope parser.Node, v *parser.CallNode, at func(parser.Node) sharedEdge) {
+func (s *sharedArrays) call(file *File, scope parser.Node, v *parser.CallNode, at func(parser.Node) sharedEdge) { //nolint:cyclop // one step per case
 	s.callBlock(file, scope, v, at)
 	if v.Receiver == nil {
 		return

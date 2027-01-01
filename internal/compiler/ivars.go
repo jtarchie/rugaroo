@@ -32,7 +32,7 @@ func (c *Compiler) declareIvarAnnotations() {
 
 // declareIvar records an ivar on the topmost class of the chain that
 // mentions it, so subclasses share the parent's field.
-func (c *Compiler) declareIvar(cls *Class, name string, t Type, f *File, line int) *Ivar {
+func (c *Compiler) declareIvar(cls *Class, name string, t Type, f *File, line int) *Ivar { //nolint:cyclop,gocognit // one step per case
 	for k := cls; k != nil; k = k.Super {
 		if iv := k.Ivars[name]; iv != nil {
 			narrows := isAny(iv.Type) || isNil(t) && holdsNil(iv.Type) || unionHas(iv.Type, t) || // a gem subclass's reader narrowing the parent's (`returns(String)` over Integer | String | nil)

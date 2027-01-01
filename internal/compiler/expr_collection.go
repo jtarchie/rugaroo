@@ -142,7 +142,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	return expr{x: goExpr(out), typ: probe.typ}
 }
 
-func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
+func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr { //nolint:cyclop // one step per case
 	// A literal is never nil, so an expected T? means T.
 	expected = stripOpt(expected)
 	if u, ok := expected.(TUnion); ok { // the member an Array literal can be: a tuple of its length, else an Array (decision 150)

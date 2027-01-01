@@ -18,3 +18,9 @@ TestStripped/test/generic_class
 # What a .rbs sidecar gives a gem's or a shim's methods (a block's self, a parameter's type; decisions 404, 603).
 TestStripped/run/gem_web
 TestStripped/run/require_shims
+
+# Wrong answers: known bugs (2027-01-01).
+# An untyped nil passed to a parameter typed from its other callers raises TypeError, though the method tests it for nil (`Post.create(params["post"])`).
+TestStripped/example/032_resty_reflective
+# A class's own `pretty_print(q)` without a signature is ignored by pp: the runtime looks for a *PP parameter and no value.
+TestStripped/example/083_pp

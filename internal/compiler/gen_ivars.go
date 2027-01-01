@@ -228,6 +228,7 @@ func (c *Compiler) discoverIvars() {
 	c.ivarDeclWhy = ""
 	c.declareComputedIvars()
 	c.declareReboundIvars()
+	c.markSkippedIvars()
 	c.walkIvarClasses()
 	for _, d := range c.classBodyLits {
 		if k := d.cls.meta; k != nil && c.findIvar(k, d.name) == nil {
@@ -533,6 +534,96 @@ func (c *Compiler) discoverMethod(cls *Class, m *Method) {
 		t = tail{}
 	}
 	f.genBody(m.Node.Body, c.paramLocals(m), t, nil)
+}
+
+// markSkippedIvars: an ivar of the program's own class that initialize writes on some paths only (`@tls = ctx if cert`),
+// or that only other methods write and the class tests for nil, reads nil until then: its write declares it T?
+// (decision 670).
+func (c *Compiler) markSkippedIvars() {
+	for _, cls := range c.classList {
+		if !c.ownStruct(cls) {
+			continue
+		}
+		for _, name := range append(c.skippedIvars(cls), c.testedIvars(cls)...) {
+			if c.ivarReadFirst == nil {
+				c.ivarReadFirst = map[ivarKey]bool{}
+			}
+			c.ivarReadFirst[ivarKey{cls, name}] = true
+		}
+	}
+}
+
+// ownStruct is a class the program itself defines, whose objects are Go structs.
+func (c *Compiler) ownStruct(cls *Class) bool {
+	return cls.isStruct() && cls.metaOf == nil && cls.File != nil && !cls.File.isPrelude() && !c.gemFile(cls.File)
+}
+
+// skippedIvars are the ivars cls's own initialize writes and may return without writing.
+func (c *Compiler) skippedIvars(cls *Class) []string {
+	m := cls.Methods["initialize"]
+	if m == nil || m.Node == nil || !c.ownStruct(cls) {
+		return nil
+	}
+	var written []string
+	walkNode(m.Node.Body, func(n parser.Node) (bool, bool) {
+		if name, write := ivarUse(n); write && !slices.Contains(written, name) {
+			written = append(written, name)
+		}
+		return false, !opensScope(n)
+	})
+	return c.notAssigned(cls, written)
+}
+
+// testedIvars are the ivars a method of cls tests for nil and no initialize of cls is sure to write.
+func (c *Compiler) testedIvars(cls *Class) []string {
+	var tested []string
+	for _, m := range cls.MethodList {
+		if m.Node == nil || m.Owner != cls || m.Name == "initialize" {
+			continue
+		}
+		walkNode(m.Node.Body, func(n parser.Node) (bool, bool) {
+			if name := nilTestedIvar(n); name != "" && !slices.Contains(tested, name) {
+				tested = append(tested, name)
+			}
+			return false, !opensScope(n)
+		})
+	}
+	return c.notAssigned(cls, tested)
+}
+
+// notAssigned are the names some path through the initialize cls answers to leaves unwritten.
+func (c *Compiler) notAssigned(cls *Class, names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	var set []string
+	if e := cls.lookup("initialize"); e != nil {
+		set = c.ivarsAssigned(cls, e.M, map[ivarInitKey][]string{}, map[*Method]bool{})
+	}
+	return slices.DeleteFunc(names, func(name string) bool { return slices.Contains(set, name) })
+}
+
+// nilTestedIvar is the ivar n tests for nil: `if @x`, `@x ? a : b`, `@x && y`, `@x || y`, `!@x`, `@x.nil?`, `@x&.m`.
+func nilTestedIvar(n parser.Node) string {
+	var v parser.Node
+	switch n := n.(type) {
+	case *parser.IfNode:
+		v = n.Predicate
+	case *parser.UnlessNode:
+		v = n.Predicate
+	case *parser.AndNode:
+		v = n.Left
+	case *parser.OrNode:
+		v = n.Left
+	case *parser.CallNode:
+		if n.Name == "nil?" || n.Name == "!" || n.IsSAFE_NAVIGATION() {
+			v = n.Receiver
+		}
+	}
+	if r, ok := v.(*parser.InstanceVariableReadNode); ok {
+		return r.Name
+	}
+	return ""
 }
 
 // initWrites: a non-nil ivar initialize's statements set is no read-first nil for methods initialize cannot run (decision 394).

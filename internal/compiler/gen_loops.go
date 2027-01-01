@@ -19,6 +19,7 @@ type breakCatch struct {
 	used  bool
 	res   string // genBreakCatchValue's result variable: a `break v` out of the call compiled as a loop assigns it
 	depth int    // len(f.loops) where the catch began: the call's own loop is the next one
+	any   bool   // the call is on an untyped receiver: `break v` is its value in the program's own code too
 }
 
 type loopKind int
@@ -359,7 +360,7 @@ func (f *fctx) genBreak(n *parser.BreakNode) {
 		f.emitBreak(l)
 		return
 	}
-	if n.Arguments != nil && f.lenient() && f.gemBreakValue(n) {
+	if n.Arguments != nil && (f.lenient() || f.breakCatch != nil && f.breakCatch.any) && f.gemBreakValue(n) {
 		return
 	}
 	if n.Arguments != nil {

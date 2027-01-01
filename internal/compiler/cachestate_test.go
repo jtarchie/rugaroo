@@ -32,6 +32,7 @@ var notCached = map[string]string{
 	"options.sharedUsed":    "out",
 	"options.iterUsed":      "out",
 	"options.nilStopped":    "out",
+	"options.blocksAsked":   "out",
 	"options.openUsed":      "out",
 	"options.openVetoed":    "out",
 	"options.keepTypings":   "off in the program kept",
