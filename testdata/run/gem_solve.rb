@@ -46,3 +46,10 @@ p SolveSetter::Work.new(%w[a b c]).wrap, SolveSetter::Work.new(%w[a]).rows, Solv
 p SolveSetter::Work.new(%w[a b]).copy(SolveSetter::Node.new("other")), SolveSetter::Work.new(%w[a b a]).split
 show = SolveSetter::Show.new
 p show.call(:plain, SolveSetter::Node.new("n")), show.call(:loud, SolveSetter::Node.new("m"))
+
+# Arguments handed on by position, a call nothing makes, and String#[] at a key only the run knows (decision 660).
+require "solve_forward"
+sf = SolveForward.new(SolveForward::Buffer.new("abc"))
+p sf.scan, sf.parse(SolveForward::Buffer.new("hello")).upcase
+sf_keys = [1, "ell", /l+/, 1..2, 9, "z"]
+p sf_keys.map { |k| SolveForward::Buffer.new("hello").at(k) }

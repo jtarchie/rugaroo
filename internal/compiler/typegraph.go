@@ -62,6 +62,7 @@ type typeGraph struct {
 	lamAlias       map[lambdaSrc]lambdaSrc
 	lamSlots       map[lambdaSrc]int                                  // per root: the most parameters one of its lambdas has
 	looseLams      map[lambdaSrc]bool                                 // roots of lambdas that hold a proc: a call may pass fewer arguments
+	forwards       map[*Method]string                                 // forwardedRest's answers
 	lamSplats      map[lambdaSrc]bool                                 // roots of aliased lambdas, one of which splits a lone Array (decision 546)
 	lamIn          map[lambdaSrc]*Method                              // the method each lambda literal is written in
 	preludePending map[*Method]bool                                   // core methods with parameters typed from use that a call reached
@@ -77,6 +78,7 @@ type typeGraph struct {
 	loops          []map[string]Type                                  // what was known at each enclosing loop or block body's start
 	seen           *tgRecord                                          // RUGAROO_CODEGEN_CHECK only
 	lits           []bool                                             // the call flowArgs binds: which positional arguments are Array literals (decision 538)
+	idle           []bool                                             // the call flowArgs binds: which arguments no call reaches (idleArgs)
 	litArg, lit    bool                                               // flowParam's argument is one; the flow into its p: slot is
 	fresh          map[pendingKey]bool                                // parameters litParam typed
 }
@@ -1972,12 +1974,14 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 	if g.seen != nil && g.resolved {
 		g.seen.callee[n] = callee
 	}
-	if slices.ContainsFunc(callArgs(n), isSplat) { // a splat's elements land where the graph does not follow
+	if fwd, ok := g.forwardedArgs(m, callee, n, args); ok {
+		g.flowArgs(callee, fwd, false)
+	} else if slices.ContainsFunc(callArgs(n), isSplat) { // a splat's elements land where the graph does not follow
 		g.untypeParams(callee)
 	} else {
-		g.lits = g.literalArgs(m, callee, n, args)
+		g.lits, g.idle = g.literalArgs(m, callee, n, args), g.idleArgs(m, callee, n, args)
 		g.flowArgs(callee, positionalFor(callee, n, args), false)
-		g.lits = nil
+		g.lits, g.idle = nil, nil
 		g.noteShapes(m, callee, n)
 	}
 	g.flowKeywords(m, callee, callArgs(n), false)
@@ -2069,9 +2073,15 @@ func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) {
 			extra = append(extra, a)
 			continue
 		}
+		if !dyn && i < len(g.idle) && g.idle[i] {
+			continue
+		}
 		g.litArg = !dyn && i < len(g.lits) && g.lits[i]
 		g.flowParam(callee, p, a, dyn)
 		g.litArg = false
+	}
+	if rest != nil {
+		g.noteForwarded(callee, extra, dyn)
 	}
 	if rest != nil && rest.Pending != "" && len(extra) > 0 {
 		if e := g.joinAll(extra); e != nil && !dyn {
@@ -2083,6 +2093,7 @@ func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) {
 }
 
 func (g *typeGraph) untypeParams(callee *Method) {
+	g.loseForwarded(callee)
 	for _, p := range callee.Params {
 		if p.Pending != "" && !p.Keyword {
 			g.flow(paramSlot(p.Pending), TAny{})
@@ -2152,6 +2163,7 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 // position, and where the splat's elements land is not known, so every parameter from there on is untyped once the
 // graph has settled (noteDynSplat), a rest before it and what follows that rest included.
 func (g *typeGraph) dynSplat(cm *Method, args []Type, si int) {
+	g.loseForwarded(cm)
 	from := si
 	for i, p := range cm.Params {
 		if p.Rest && !p.KwRest {
@@ -4379,12 +4391,14 @@ func (g *typeGraph) construct(m *Method, inst *Class, n *parser.CallNode, args [
 		call.Arguments = &parser.ArgumentsNode{Location: n.Location, Arguments: kw}
 		n, args = &call, []Type{nil}
 	}
-	if slices.ContainsFunc(callArgs(n), isSplat) {
+	if fwd, ok := g.forwardedArgs(m, e.M, n, args); ok {
+		g.flowArgs(e.M, fwd, false)
+	} else if slices.ContainsFunc(callArgs(n), isSplat) {
 		g.untypeParams(e.M)
 	} else {
-		g.lits = g.literalArgs(m, e.M, n, args)
+		g.lits, g.idle = g.literalArgs(m, e.M, n, args), g.idleArgs(m, e.M, n, args)
 		g.flowArgs(e.M, positionalFor(e.M, n, args), false)
-		g.lits = nil
+		g.lits, g.idle = nil, nil
 		g.noteShapes(m, e.M, n)
 	}
 	g.flowKeywords(m, e.M, callArgs(n), false)
