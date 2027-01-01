@@ -1211,9 +1211,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			v = g.eval(m, n.Value)
 		}
 		var each []Type
-		var lit []parser.Node
 		if an, ok := n.Value.(*parser.ArrayNode); ok && len(an.Elements) == len(n.Lefts) && !slices.ContainsFunc(an.Elements, isSplat) {
-			lit = an.Elements
 			each = make([]Type, len(an.Elements)) // `a, b = x, y`: each target its own value
 			for i, e := range an.Elements {
 				each[i] = g.eval(m, e)
@@ -1222,7 +1220,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		if each == nil && n.Rest == nil {
 			each = g.fieldsOf(m, n.Value, len(n.Lefts))
 		}
-		g.destructure(m, v, each, lit, n.Lefts, n.Rest, n.Rights)
+		g.destructure(m, v, each, n.Lefts, n.Rest, n.Rights)
 		return v
 	case *parser.InstanceVariableOperatorWriteNode:
 		v := g.eval(m, n.Value)
@@ -2444,9 +2442,8 @@ func (g *typeGraph) under(add map[string]Type, f func() Type) Type {
 }
 
 // destructure flows a multiple assignment's value v into its targets as code generation's destructureInto splits it:
-// nil makes every target nil and a rest an empty Array of untyped (decision 244), an Array's rest is that Array. lit is the
-// values as written, `a, b = x, y`: each is then a write of its own, read out of storage only when it says so.
-func (g *typeGraph) destructure(m *Method, v Type, each []Type, lit, lefts []parser.Node, rest parser.Node, rights []parser.Node) {
+// nil makes every target nil and a rest an empty Array of untyped (decision 244), an Array's rest is that Array.
+func (g *typeGraph) destructure(m *Method, v Type, each []Type, lefts []parser.Node, rest parser.Node, rights []parser.Node) {
 	tt, tuple := stripOpt(v).(TTuple)
 	mid := len(tt.Elems) - len(lefts) - len(rights) // the fields a rest takes; negative when a pair is too short to split by position
 	for i, t := range lefts {
@@ -2461,7 +2458,7 @@ func (g *typeGraph) destructure(m *Method, v Type, each []Type, lit, lefts []par
 		case tuple && i < len(tt.Elems) && rest == nil: // a pair unpacks by position
 			et = tt.Elems[i]
 		}
-		g.target(m, t, et, lit == nil || storageCall(lit[i]))
+		g.target(m, t, et)
 	}
 	for j, t := range rights {
 		et := elemOf(v)
@@ -2473,7 +2470,7 @@ func (g *typeGraph) destructure(m *Method, v Type, each []Type, lit, lefts []par
 		case tuple && mid >= 0 && !isOpt(v):
 			et = tt.Elems[len(lefts)+mid+j]
 		}
-		g.target(m, t, et, true)
+		g.target(m, t, et)
 	}
 	if sp, ok := rest.(*parser.SplatNode); ok && v != nil {
 		rt := Type(TClass{C: g.c.classes["Array"], Args: []Type{TAny{}}})
@@ -2482,20 +2479,19 @@ func (g *typeGraph) destructure(m *Method, v Type, each []Type, lit, lefts []par
 		} else if tuple && mid > 0 && !isOpt(v) {
 			rt = TClass{C: g.c.classes["Array"], Args: []Type{joinOrAny(tt.Elems[len(lefts) : len(lefts)+mid])}}
 		}
-		g.target(m, sp.Expression, rt, true)
+		g.target(m, sp.Expression, rt)
 	}
 }
 
-// target is one target of a multiple assignment given et, stored when et may be read back out of a container (storedBack);
-// a nested `(a, b)` splits it again.
-func (g *typeGraph) target(m *Method, t parser.Node, et Type, stored bool) {
+// target is one target of a multiple assignment given et; a nested `(a, b)` splits it again.
+func (g *typeGraph) target(m *Method, t parser.Node, et Type) {
 	switch lw := t.(type) {
 	case *parser.LocalVariableTargetNode:
 		g.flow(g.localSlot(m, lw.Name), et)
 		g.assigned(lw.Name, nil, nil)
 		g.reassigned(m, lw.Name, et)
 	case *parser.InstanceVariableTargetNode:
-		if m.Owner != nil && (!stored || !g.storedBack(m, lw.Name, et)) {
+		if m.Owner != nil && !g.storedBack(m, lw.Name, et) {
 			g.flow(ivarSlot(g.ivarOwner(m), lw.Name), et)
 		}
 		if m.Owner != nil {
@@ -2504,7 +2500,7 @@ func (g *typeGraph) target(m *Method, t parser.Node, et Type, stored bool) {
 	case *parser.GlobalVariableTargetNode:
 		g.flow("g:"+lw.Name, et)
 	case *parser.MultiTargetNode:
-		g.destructure(m, et, nil, nil, lw.Lefts, lw.Rest, lw.Rights)
+		g.destructure(m, et, nil, lw.Lefts, lw.Rest, lw.Rights)
 	}
 }
 
