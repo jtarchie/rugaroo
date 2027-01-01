@@ -521,7 +521,7 @@ func compileCold(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 
 // uncachedDebug: a diagnostic that reports from the solves or the rounds' reasons, which a hit does not run.
 func uncachedDebug() bool {
-	for _, v := range []string{"RUGAROO_UNTYPED_REPORT", "RUGAROO_TYPEGRAPH_STOP", "RUGAROO_TYPEGRAPH_DUMP", "RUGAROO_TYPEGRAPH_SHOW", "RUGAROO_TYPEGRAPH_CHECK", "RUGAROO_CODEGEN_CHECK", "RUGAROO_FLOW_LOCALS_MEASURE", "RUGAROO_STRBUF_WHY", "RUGAROO_STRBUF_REPORT"} {
+	for _, v := range []string{"RUGAROO_UNTYPED_REPORT", "RUGAROO_SIG_ORACLE", "RUGAROO_TYPEGRAPH_STOP", "RUGAROO_TYPEGRAPH_DUMP", "RUGAROO_TYPEGRAPH_SHOW", "RUGAROO_TYPEGRAPH_CHECK", "RUGAROO_CODEGEN_CHECK", "RUGAROO_FLOW_LOCALS_MEASURE", "RUGAROO_STRBUF_WHY", "RUGAROO_STRBUF_REPORT"} {
 		if os.Getenv(v) != "" {
 			return true
 		}

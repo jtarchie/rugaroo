@@ -30,6 +30,8 @@ var notCached = map[string]string{
 	"options.graphCheck":    "off in a final pass",
 	"options.floatWidened":  "out",
 	"options.sharedUsed":    "out",
+	"options.openUsed":      "out",
+	"options.openVetoed":    "out",
 	"options.keepTypings":   "off in the program kept",
 	"options.nilDeferred":   "out",
 	"options.purego":        "in the entry's name",

@@ -27,10 +27,8 @@ func (f *fctx) coerce(n parser.Node, e expr, to Type) ast.Expr {
 	if isNilIdent(e.x) && valOpt(to) { // a nil relabeled as Integer? (`@x = nil #: Integer?`): rbOpt's zero (decision 396)
 		return &ast.CompositeLit{Type: f.c.goTypeX(to), Elts: []ast.Expr{}}
 	}
-	if f.c.codegen != nil {
-		f.convDepth++
-		defer func() { f.convDepth-- }() // a compile error unwinds through here
-	}
+	f.convDepth++
+	defer func() { f.convDepth-- }() // a compile error unwinds through here
 	if call, ok := n.(*parser.CallNode); ok && f.m == nil && f.lenient() && isAny(to) && isFresh(call) && isClass(e.typ, "Array") {
 		if tc, _ := e.typ.(TClass); len(tc.Args) == 1 && !isAny(tc.Args[0]) {
 			// a gem's `set :add_charset, %w[a b].map { }`, a setting it later appends a Regexp to: MRI's Array holds anything (decision 603)
@@ -43,6 +41,7 @@ func (f *fctx) coerce(n parser.Node, e expr, to Type) ast.Expr {
 		x = f.goTypeGuardX(n, e, to)
 	}
 	if f.convDepth == 1 {
+		f.vetoOpenIvar(n, e, to)
 		f.noteCodegen(n, e, to, x)
 	}
 	return x

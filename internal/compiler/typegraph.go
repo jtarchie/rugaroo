@@ -69,6 +69,10 @@ type typeGraph struct {
 	gemKey         map[pendingKey]bool                                // parameters of gem methods
 	nar            map[string]Type                                    // what a nil check or an is_a? holds for a local or ivar at this point of the walk
 	unset          map[*Method]map[*parser.LocalVariableReadNode]bool // unsetReads, per method
+	namedSends     map[*parser.CallNode]*File                         // a gem's sends whose name is not written in the call
+	sendNames      map[*parser.CallNode]func(name string) bool        // the names nameSends bounded each of them to
+	recUses        map[recUseKey]*recUse                              // what a def does with a local that may be a record
+	readRecv       map[*parser.CallNode]Type                          // the receiver of each call without arguments, as last evaluated (fillReader)
 	kills          []tgKill                                           // narrowings a write ended since the method's walk began, innermost construct last
 	loops          []map[string]Type                                  // what was known at each enclosing loop or block body's start
 	seen           *tgRecord                                          // RUGAROO_CODEGEN_CHECK only
@@ -151,6 +155,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	}
 	inf.ModIvars = g.modIvars()
 	inf.ClassVars = g.classVars()
+	inf.OpenIvars = g.openIvars()
 	inf.NamedIvars = g.namedIvars()
 	inf.DeadWriters = g.deadWriters()
 	inf.OverrideRets = g.overrideRets()
@@ -241,6 +246,9 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 		}
 	}
 	run()
+	if g.nameSends() {
+		run()
+	}
 	g.uses = checkUses()
 	g.resolved = true // what is still not known is untyped from here on, as the rounds' last phase has it
 	for _, m := range g.methods {
@@ -929,7 +937,9 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.InstanceVariableWriteNode:
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
-			g.flow(ivarSlot(g.ivarOwner(m), n.Name), v)
+			if !storageCall(n.Value) || !g.storedBack(m, n.Name, v) {
+				g.flow(ivarSlot(g.ivarOwner(m), n.Name), v)
+			}
 			g.assigned(n.Name, nil, nil)
 			return g.ivarWritten(m.Owner, n.Name, v, v)
 		}
@@ -1169,6 +1179,9 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			for i, e := range an.Elements {
 				each[i] = g.eval(m, e)
 			}
+		}
+		if each == nil && n.Rest == nil {
+			each = g.fieldsOf(m, n.Value, len(n.Lefts))
 		}
 		g.destructure(m, v, each, n.Lefts, n.Rest, n.Rights)
 		return v
@@ -1422,6 +1435,12 @@ func (g *typeGraph) pendingChain(m *Method, n *parser.CallNode) (Type, bool) {
 // noteRecv records the receiver classes decision 509's name walk and decision 583's ivar marks resolve n to, by node
 // and by callKey (a file parsed again in the next pass has new nodes at the same places).
 func (g *typeGraph) noteRecv(m *Method, n *parser.CallNode, recv Type) {
+	if n.Arguments == nil && n.Block == nil {
+		if g.readRecv == nil {
+			g.readRecv = map[*parser.CallNode]Type{}
+		}
+		g.readRecv[n] = recv
+	}
 	if !g.resolved || recv == nil {
 		return
 	}
@@ -1483,12 +1502,15 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 	if o, ok := recv.(TOpt); ok {
 		recv = o.Elem
 	}
+	if t := g.fieldCopy(recv, n, args); t != nil {
+		args = []Type{t}
+	}
 	switch r := recv.(type) {
 	case TStrBuf:
 		panic(strBufUnhandled("send"))
 	case TUnion:
 		ts := make([]Type, 0, len(r.Members))
-		for _, mem := range r.Members {
+		for _, mem := range g.answering(m, n, r.Members) {
 			ts = append(ts, g.callOn(m, n, mem, args))
 		}
 		return g.joinAll(ts)
@@ -2080,8 +2102,9 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 		// is checked where the constructor converts it, as the rounds had it.
 		name, pos = "initialize", nilsOnly(pos)
 	}
+	within := g.constGetOf(m, n.Receiver)
 	for _, cm := range g.c.gemMethodsNamed(name) {
-		if unreachable(cm) {
+		if unreachable(cm) || within != nil && !g.answersWithin(within, cm) {
 			continue
 		}
 		np := 0
@@ -2394,8 +2417,10 @@ func (g *typeGraph) target(m *Method, t parser.Node, et Type) {
 		g.assigned(lw.Name, nil, nil)
 		g.reassigned(m, lw.Name, et)
 	case *parser.InstanceVariableTargetNode:
-		if m.Owner != nil {
+		if m.Owner != nil && !g.storedBack(m, lw.Name, et) {
 			g.flow(ivarSlot(g.ivarOwner(m), lw.Name), et)
+		}
+		if m.Owner != nil {
 			g.assigned(lw.Name, nil, nil)
 		}
 	case *parser.GlobalVariableTargetNode:
@@ -3008,6 +3033,9 @@ func (g *typeGraph) byShape(m *Method, n *parser.CallNode) (Type, bool) {
 	if t := g.methodObj(m, n); t != nil {
 		return t, true
 	}
+	if t, ok := g.recRead(m, n); ok {
+		return t, true
+	}
 	if rw := g.rewriteOf(n); rw != nil {
 		return g.eval(m, rw), true
 	}
@@ -3165,6 +3193,11 @@ func positional(n *parser.CallNode, args []Type) []Type {
 
 // intrinsic is what the codegen answers for a name with no method entry (raise, is_a?, class, ...); false for any other name.
 func intrinsic(g *typeGraph, m *Method, n *parser.CallNode, recv Type) (Type, bool) {
+	if x := marshalCopy(n); x != nil { // a deep copy is what it copies
+		if t := g.eval(m, x); t == nil || !isAny(t) {
+			return t, true
+		}
+	}
 	if t := g.universalRet(m, n); t != nil { // the same whatever the receiver is
 		return t, true
 	}
@@ -3323,6 +3356,8 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 		if m.Owner != nil {
 			g.flow(ivarSlot(g.ivarOwner(m), r.Name), t)
 		}
+	case *parser.CallNode:
+		g.fillReader(r, t)
 	case *parser.ClassVariableReadNode:
 		if g.c.openClassVar(m.Owner, m.Scope, r.Name) != nil {
 			g.flow(g.cvarSlot(m, r.Name), TClass{C: rc.C, Args: g.cvarElems(args)})
@@ -3545,7 +3580,12 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 		return g.callOn(m, &parser.CallNode{Location: n.Location, Name: lit, Block: n.Block}, rc, args[1:])
 	}
 	g.last = "computed send"
+	g.noteNamedSend(m, n, ca)
 	pre, suf, ok := namePattern(ca[0])
+	bounded := g.sendNames[n]
+	if ok = ok || bounded != nil; ok && bounded == nil {
+		bounded = func(name string) bool { return namePat{pre, suf}.match(name) }
+	}
 	optionalOnly := !ok // decision 423: a wholly computed name in user code types only defaulted parameters
 	if optionalOnly && (len(args) == 1 || m.File == nil || g.c.gemFile(m.File)) {
 		return TAny{}
@@ -3564,7 +3604,7 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 	walk = func(k *Class) {
 		for _, e := range k.methodSet() {
 			cm := e.M
-			if seen[cm] || len(cm.Name) < len(pre)+len(suf) || !strings.HasPrefix(cm.Name, pre) || !strings.HasSuffix(cm.Name, suf) {
+			if seen[cm] || bounded != nil && !bounded(cm.Name) {
 				continue
 			}
 			seen[cm] = true
@@ -3788,6 +3828,7 @@ func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNo
 	old, mark := g.nar, len(g.kills)
 	g.nar = nil
 	v := g.loopBody(m, body, true)
+	g.flowFields(m, g.lambdaRet(src), body)
 	g.leave(old, mark, nil)
 	if v == nil && g.resolved {
 		v = TNil{}
@@ -4314,19 +4355,18 @@ func (g *typeGraph) construct(m *Method, inst *Class, n *parser.CallNode, args [
 }
 
 // recAcc is what the calls of one parameter pass as an options Hash (infer_record.go's record shapes): how many
-// calls, whether one passed no literal shape, and each field's type and how many calls had it.
+// calls, whether one passed no literal shape, and how many calls had each field (its type is in shapeSlot).
 type recAcc struct {
-	calls  int
-	bad    bool
-	fields map[string]Type
-	seen   map[string]int
-	done   map[parser.Node]bool // values counted: a method evaluated again must not count them again
+	calls int
+	bad   bool
+	seen  map[string]int
+	done  map[parser.Node]bool // values counted: a method evaluated again must not count them again
 }
 
 func (g *typeGraph) shapeAcc(k pendingKey) *recAcc {
 	a := g.recs[k]
 	if a == nil {
-		a = &recAcc{fields: map[string]Type{}, seen: map[string]int{}, done: map[parser.Node]bool{}}
+		a = &recAcc{seen: map[string]int{}, done: map[parser.Node]bool{}}
 		g.recs[k] = a
 	}
 	return a
@@ -4351,24 +4391,26 @@ func (g *typeGraph) noteShapes(m, callee *Method, n *parser.CallNode) {
 			break
 		}
 		if p := pos[i]; p.Pending != "" {
-			g.addShape(m, g.shapeAcc(p.Pending), an)
+			g.addShape(m, p.Pending, an)
 		}
 	}
 }
 
 // noteShape records a parameter's default as one use of its shape.
 func (g *typeGraph) noteShape(m *Method, k pendingKey, def parser.Node) {
-	g.addShape(m, g.shapeAcc(k), def)
+	g.addShape(m, k, def)
 }
 
 // addShape counts one value passed to a parameter: a Hash literal with Symbol-literal keys gives its fields; anything
 // else means the shape is not to be trusted.
-func (g *typeGraph) addShape(m *Method, a *recAcc, an parser.Node) {
-	if a.done[an] {
-		return
+func (g *typeGraph) addShape(m *Method, k pendingKey, an parser.Node) {
+	a := g.shapeAcc(k)
+	first := !a.done[an]
+	if first {
+		a.done[an] = true
+		a.calls++
+		defer g.shapeChanged(k, a)
 	}
-	a.done[an] = true
-	a.calls++
 	var elems []parser.Node
 	switch h := an.(type) {
 	case *parser.HashNode:
@@ -4391,12 +4433,10 @@ func (g *typeGraph) addShape(m *Method, a *recAcc, an parser.Node) {
 			return
 		}
 		name := sym.Unescaped.Value
-		t := g.eval(m, as.Value)
-		if prev, ok := a.fields[name]; ok {
-			t = g.join(prev, t)
+		g.flow(shapeSlot(k, name), g.eval(m, as.Value))
+		if first {
+			a.seen[name]++
 		}
-		a.fields[name] = t
-		a.seen[name]++
 	}
 }
 
@@ -4414,8 +4454,8 @@ func (g *typeGraph) fillShapes(inf *inference) {
 			}
 			inf.Types[recMarkKey(p.Pending)] = g.cls("Boolean")
 			inf.graphShapes = true
-			for name, t := range a.fields {
-				t = eraseUnknown(t)
+			for name := range a.seen {
+				t := eraseUnknown(g.node(shapeSlot(p.Pending, name)).t)
 				if t == nil || !complete(t) || mentionsVar(t) || holdsVoid(t) || holdsFunc(t) {
 					t = TAny{}
 				}

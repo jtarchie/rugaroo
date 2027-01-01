@@ -545,9 +545,7 @@ func (f *fctx) storageRead(n parser.Node) bool {
 	if !ok || c.Receiver == nil {
 		return false
 	}
-	switch c.Name {
-	case "[]", "fetch", "dig", "pop", "shift", "first", "last", "delete":
-	default:
+	if !storageCall(c) {
 		return false
 	}
 	t := stripOpt(f.probeType(c.Receiver, nil))
@@ -555,6 +553,19 @@ func (f *fctx) storageRead(n parser.Node) bool {
 		return k.C.RubyName == "Array" || k.C.RubyName == "Hash"
 	}
 	return isAny(t) || isNil(t) // nil: an ivar discovery has not typed yet
+}
+
+// storageCall is a call that reads an element of its receiver.
+func storageCall(n parser.Node) bool {
+	c, ok := n.(*parser.CallNode)
+	if !ok || c.Receiver == nil {
+		return false
+	}
+	switch c.Name {
+	case "[]", "fetch", "dig", "pop", "shift", "first", "last", "delete":
+		return true
+	}
+	return false
 }
 
 // storageDestructure is a multiple assignment's value whose fields are read back out of storage: a held Array

@@ -56,3 +56,35 @@ func TestUntypedReport(t *testing.T) {
 		}
 	})
 }
+
+// TestSigOracle: RUGAROO_SIG_ORACLE compiles a gem without its signatures and lists what each says beside what inference found.
+func TestSigOracle(t *testing.T) {
+	main := filepath.Join("testdata", "run", "gem_sigs.rb")
+	src, err := os.ReadFile(main) //nolint:gosec // our fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "report.txt")
+	t.Setenv("RUGAROO_UNTYPED_REPORT", path)
+	t.Setenv("RUGAROO_SIG_ORACLE", "1")
+	_, _, err = gemCompile(filepath.Dir(main), src)(t.Context(), main, src, filepath.Join("testdata", "run", "gem_sigs", "lib"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // the test's own temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdicts := map[string]int{}
+	for line := range strings.Lines(string(data)) {
+		if f := strings.Split(line, "\t"); f[0] == "oracle" {
+			if len(f) != 9 {
+				t.Errorf("%d fields, want 9: %q", len(f), line)
+			}
+			verdicts[f[1]]++
+		}
+	}
+	if verdicts["same"] == 0 || verdicts["miss"] == 0 {
+		t.Errorf("no signature both agrees and tells inference something: %v", verdicts)
+	}
+}

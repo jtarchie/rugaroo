@@ -136,6 +136,7 @@ type Compiler struct {
 	loadPath              []string                   // -I directories (decision 131)
 	gemDirs               []string                   // installed gems' lib dirs, searched after loadPath: their files are gem code (decision 173)
 	sigs                  map[string]*rbs.ClassDecl  // .rbs signatures by qualified class name (decision 160)
+	oracle                map[string]*rbs.ClassDecl  // RUGAROO_SIG_ORACLE: the gems' signatures, set aside
 	gemSigs               fs.FS                      // vendored gem `.rbs` signatures (decision 160), or nil
 	autoloaded            map[string]bool            // boot-resolved autoload files: loaded where their autoload registers (decision 175)
 	lazyAutoloads         map[string]bool            // autoload files boot registered and never loaded (decision 444)
@@ -429,6 +430,10 @@ type refineState struct {
 	localSeeds          map[*Method]localSeed       // decision 444
 	nilDefer            *nilDeferral                // the nil sites the ivar typings refineIvars kept are checked at (decision 440)
 	noNilDefer          bool                        // options.noNilDefer
+	keptOpen            map[string]bool             // options.KeptOpen
+	openTyped           map[string]Type             // the ivars openIvarType typed, by Class@name
+	openUsed            *[]string                   // options.openUsed
+	openVetoed          *[]string                   // options.openVetoed
 	noFloatWiden        bool                        // options.NoFloatWiden
 	floatWidened        *bool                       // options.floatWidened
 	noSharedArrays      bool                        // options.NoSharedArrays
@@ -566,6 +571,7 @@ type passState struct {
 	NoNilDefer     bool                // decision 440 off: the recompile after a nil error its dry runs did not see
 	NoFloatWiden   bool                // decision 652 off: the recompile after an error its typings may have made
 	NoSharedArrays bool                // decision 656 off: the recompile after an error its Arrays may have made
+	KeptOpen       map[string]bool     // ivars whose element type decision 658 found and code generation could not keep: untyped
 	Generic        map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
 	Instances      []string            // generic instances to create before link, by instKey (decision 308)
 	WidenRedo      int                 // final passes rerun by noteWidenPending
@@ -577,6 +583,8 @@ type options struct {
 	final         *passState    // out: the state the pass that made the program ran from; nil when the inference cache cannot store it
 	dynEvery      bool          // out: that pass emitted every dispatcher
 	files         *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
+	openUsed      []string      // out: the ivars the last compile gave the type decision 658 found
+	openVetoed    []string      // out: those of them the program's Go would copy, or a method would not compile with: the next compile leaves them untyped (decision 658)
 	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 652)
 	sharedUsed    bool          // out: the last compile built a mixed literal as an Array (decision 656)
 	keepTypings   bool          // a compile that may fail (compileUntypedEdits): it never gives up decisions 652 and 656 to succeed
@@ -919,7 +927,7 @@ func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, op
 func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	var shared error // what stopped the compile before the one with tuples, which says more than that one's error
 	for range maxInstanceRestarts {
-		opts.round, opts.InferDone = false, false
+		opts.round, opts.InferDone, opts.openVetoed, opts.openUsed = false, false, nil, nil
 		out, err := compileOnce(ctx, preludeFS, sources, opts)
 		var drop lazyDrop
 		if errors.As(err, &drop) && !opts.DroppedLazy[drop.path] { // compile again without it
@@ -936,6 +944,12 @@ func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, op
 			}
 			opts.NoFloatWiden = true
 			opts.strReset()
+			continue
+		}
+		if errors.As(err, &ce) && !opts.keepTypings {
+			opts.openVetoed = opts.openUsed // maybe a typing of decision 658: compile as before it
+		}
+		if (err == nil || errors.As(err, &ce)) && opts.keepOpen() {
 			continue
 		}
 		if opts.sharedUsed && !opts.NoSharedArrays && !opts.keepTypings && errors.As(err, &ce) {
@@ -1379,6 +1393,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.binNodes, c.encPlan, c.encAsks = opts.binMarked, opts.encMarked, opts.encAsksIn
 	c.strLoose, c.strLooseOn = opts.strLoose, len(opts.strLoose) > 0
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
+	c.keptOpen, c.openVetoed, c.openUsed = opts.KeptOpen, &opts.openVetoed, &opts.openUsed
 	c.noFloatWiden, c.floatWidened = opts.NoFloatWiden, &opts.floatWidened
 	c.noSharedArrays, c.sharedUsed = opts.NoSharedArrays, &opts.sharedUsed
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.NoNilDefer, &opts.nilDeferred, false
@@ -1534,7 +1549,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	opts.flowWarnings = slices.Clone(c.Warnings[shown:])
 	opts.warnings = c.shownWarnings() // the tail's bodies warn too
 	if c.env.UntypedReport != "" {
-		opts.whyReport = c.untypedReport()
+		opts.whyReport = c.untypedReport() + c.sigOracle()
 	}
 	c.codegen.report(formatted, ferr)
 	c.typeAgree(formatted)

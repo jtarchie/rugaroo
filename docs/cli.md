@@ -108,6 +108,7 @@ For the compiler:
 | `RUGAROO_GEM_WARNINGS=1` | Also print warnings from gem files (hidden by default, since they are not yours to fix). |
 | `RUGAROO_UNTYPED_WHY=1` | Each dynamic-call warning also names where the untyped value came from. |
 | `RUGAROO_UNTYPED_REPORT=1` | Print one report of where untyped values start: each root (a parameter, a return value, an instance variable, a signature) ranked by how many dynamic calls it is behind, with what left it untyped. `=path` writes the report to a file instead of stderr, listing every call site under its root (stderr shows three). |
+| `RUGAROO_SIG_ORACLE=1` | With `RUGAROO_UNTYPED_REPORT=path`: compile the program's gems without their type signatures and add to the report what each signature says beside what the compiler worked out on its own ([decision 658](decisions/658.md)). |
 | `RUGAROO_INFER_DEBUG=1` | Show what each method's trial compile during inference could not compile. |
 | `RUGAROO_STRBUF_WHY=1` | With a compile error about a String appended to through an alias, print the path from the refused place back to the append that made the String mutable ([decision 543](decisions/543.md)). |
 | `RUGAROO_STRBUF_REPORT=path` | Write what the compiler decided for each String parameter of the library and gem methods compiled in (may it take a mutable String's snapshot, and why), and each library method a mutable String reached. |

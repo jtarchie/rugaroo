@@ -246,7 +246,9 @@ func (f *fctx) recOfLocal(name string) recShape {
 }
 
 // recJoin is the shape of a value that is one of a and b.
-func recJoin(a, b recShape) recShape {
+func recJoin(a, b recShape) recShape { return recJoinWith(a, b, recJoinType) }
+
+func recJoinWith(a, b recShape, joinType func(a, b Type) Type) recShape {
 	if a == nil || b == nil {
 		return nil
 	}
@@ -258,7 +260,7 @@ func recJoin(a, b recShape) recShape {
 			out[k] = recField{typ: fa.typ, opt: true}
 			continue
 		}
-		j := recField{typ: recJoinType(fa.typ, fb.typ), opt: fa.opt || fb.opt}
+		j := recField{typ: joinType(fa.typ, fb.typ), opt: fa.opt || fb.opt}
 		if fa.empty != nil && fb.empty != nil {
 			j.empty = fa.empty
 		}
@@ -280,7 +282,9 @@ func recJoinType(a, b Type) Type {
 }
 
 // recMerge is the shape of `a.merge(b)`: b's keys win, unless b may lack one.
-func recMerge(a, b recShape) recShape {
+func recMerge(a, b recShape) recShape { return recMergeWith(a, b, recJoinType) }
+
+func recMergeWith(a, b recShape, joinType func(a, b Type) Type) recShape {
 	if a == nil || b == nil {
 		return nil
 	}
@@ -291,7 +295,7 @@ func recMerge(a, b recShape) recShape {
 		case !fb.opt:
 			out[k] = fb
 		case had:
-			out[k] = recField{typ: recJoinType(fa.typ, fb.typ), opt: fa.opt}
+			out[k] = recField{typ: joinType(fa.typ, fb.typ), opt: fa.opt}
 		default:
 			out[k] = fb
 		}
