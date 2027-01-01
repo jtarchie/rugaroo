@@ -349,6 +349,10 @@ class Array < Object
     raise IndexError, "index #{i} outside of array bounds: #{-size}...#{size}"
   end
 
+  # fetch whose default may be nil: that nil is the answer, not an IndexError (decision 665). Not named as a twin of fetch (`__fetch_x`), which one argument never picks.
+  #: (Integer, E?) -> E?
+  def __nilable_fetch(i, fallback) = i < size && i >= -size ? self[i] : fallback
+
   # fetch with a block: the block's value for an index outside the array.
   #: (Integer) { (Integer) -> E } -> E
   def __fetch_block(i) = i < size && i >= -size ? fetch(i) : yield(i)

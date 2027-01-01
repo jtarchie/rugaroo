@@ -341,7 +341,7 @@ func namedCoreLib(n parser.Node) string {
 	switch n := n.(type) {
 	case *parser.CallNode:
 		switch n.Name {
-		case "private_methods", "protected_methods":
+		case "private_methods", "protected_methods", "public_methods":
 			return "__reflection" // decision 416
 		case "compare_by_identity":
 			return "__hash_identity" // decision 444

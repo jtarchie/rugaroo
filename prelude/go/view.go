@@ -122,7 +122,7 @@ func rbViewCmp(b *rbBlockArg, x, y any) Integer {
 	if b == nil {
 		return rbCmp(rbUnbox(x), rbUnbox(y))
 	}
-	r := rbElem(b.fn(x, y))
+	r := rbElem(b.fn(rbElem(x), rbElem(y)))
 	if r == nil {
 		panic(rbCmpErr(rbUnbox(x), rbUnbox(y)))
 	}
@@ -146,7 +146,7 @@ func rbViewUniqBy(xs []any, b *rbBlockArg) []any {
 	seen := rbNewKeySet[any](nil)
 	var out []any
 	for _, x := range xs {
-		k := rbUnbox(b.fn(x))
+		k := rbUnbox(b.fn(rbElem(x)))
 		if !seen.has(k) {
 			seen.put(k)
 			out = append(out, x)
@@ -686,10 +686,14 @@ func rbHashViewCall(name string, s rbHashView, args []any) (any, bool) { //nolin
 	return nil, false
 }
 
-// rbViewYield calls a dynamic call's block with raw elements, as the per-shape wrappers did, or raises as a missing yield does.
+// rbViewYield calls a dynamic call's block with the elements as Ruby sees them (an Array? element is its Array, not the
+// pointer that holds it: decision 665), or raises as a missing yield does.
 func rbViewYield(b *rbBlockArg, xs ...any) any {
 	if b == nil {
 		panic(NewLocalJumpError(Ref(String("no block given (yield)"))))
+	}
+	for i, x := range xs {
+		xs[i] = rbElem(x)
 	}
 	return b.fn(xs...)
 }
@@ -1002,6 +1006,7 @@ func rbViewPredicate(name string, s rbView, args []any) (any, bool) {
 	b, args := rbPopBlock(args)
 	rbArity(len(args), 0, 1)
 	test := func(x any) bool {
+		x = rbElem(x)
 		switch {
 		case len(args) == 1:
 			return rbTruthy(rbDynOp_eqq(rbCall, args[0], x))
@@ -1039,7 +1044,7 @@ func rbViewSum(_ string, s rbView, args []any) (any, bool) {
 	for _, x := range rbViewElems(s) {
 		v := rbElem(x)
 		if b != nil {
-			v = rbElem(b.fn(x))
+			v = rbElem(b.fn(rbElem(x)))
 		}
 		switch a := acc.(type) {
 		case Integer:

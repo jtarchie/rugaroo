@@ -187,6 +187,22 @@ class FalseClass
 end
 
 module ObjectTests
+  class ReflectedBase
+    def self.made = 1
+    def above = 2
+  end
+
+  class Reflected < ReflectedBase
+    attr_accessor :size
+
+    def self.own = 3
+    def shown = 4
+
+    private
+
+    def hidden = 5
+  end
+
   # Helpers for the checks that were testdata/run/object_attrs.rb.
   class Account
     attr_reader :owner #: String
@@ -9318,6 +9334,15 @@ module ObjectTests
 
     def test_a_missing_library_rescued_in_a_method
       assert_equal "cannot load such file -- rugaroo_no_such_library", wanted
+    end
+
+    def test_public_methods_and_inherited_singletons
+      o = Reflected.new
+      assert_equal [true, false, true], [o.public_methods.include?(:shown), o.public_methods.include?(:hidden), o.public_methods.include?(:above)]
+      assert_equal [:shown, :size, :size=], o.public_methods(false).sort
+      assert_equal %i[made own], Reflected.singleton_methods.sort
+      assert_equal [:own], Reflected.singleton_methods(false)
+      assert_equal [[:req]], o.method(:size=).parameters
     end
   end
 end

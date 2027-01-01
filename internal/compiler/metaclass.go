@@ -15,7 +15,10 @@ import (
 func (c *Compiler) buildMetas() {
 	for _, cls := range append([]*Class(nil), c.classList...) {
 		if (cls.RubyName == "BasicObject" || cls.RubyName == "Kernel") && len(cls.singletonDefs) > 0 {
-			c.errorf(cls.singletonDefs[0].file, cls.singletonDefs[0].node, "class methods on %s are not supported", cls.RubyName)
+			if d := cls.singletonDefs[0]; cls.RubyName != "Kernel" || !c.gemFile(d.file) {
+				c.errorf(d.file, d.node, "class methods on %s are not supported", cls.RubyName)
+			}
+			c.gemKernelDefs(cls)
 		}
 		if cls.metaOf == nil {
 			c.metaFor(cls)
@@ -24,6 +27,19 @@ func (c *Compiler) buildMetas() {
 	// `extend M` is `include M` on the class object; resolved once every
 	// class object exists, since its type args may name them.
 	c.linkExtends()
+}
+
+// gemKernelDefs drops the class methods a gem gives Kernel. One that is also an instance method (`module_function :ap`,
+// amazing_print) is called as that, `Kernel.ap(x)` included; calling another raises NoMethodError (decision 665).
+func (c *Compiler) gemKernelDefs(kernel *Class) {
+	for _, d := range kernel.singletonDefs {
+		if m := kernel.Methods[d.node.Name]; m != nil && m.Node == d.node {
+			m.gemKernelFn = true
+			continue
+		}
+		c.warn(d.file, d.node, "class method Kernel.%s is skipped: calling it raises NoMethodError", d.node.Name)
+	}
+	kernel.singletonDefs = nil
 }
 
 func (c *Compiler) metaFor(cls *Class) *Class {

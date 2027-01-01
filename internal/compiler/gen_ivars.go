@@ -215,6 +215,7 @@ func (c *Compiler) discoverIvars() {
 	c.declareGemModuleIvars()
 	c.ivarDeclWhy = ""
 	c.declareComputedIvars()
+	c.declareReboundIvars()
 	c.walkIvarClasses()
 	for _, d := range c.classBodyLits {
 		if k := d.cls.meta; k != nil && c.findIvar(k, d.name) == nil {

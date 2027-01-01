@@ -72,10 +72,19 @@ class Module < Object
   }
 
   # Its own singleton methods (Kernel's module functions too), from a generated table (decision 181).
-  # ponytail: an extended module's methods and a superclass's singletons are left out.
+  # ponytail: an extended module's methods are left out.
   #: (?bool) -> Array[Symbol]
   def singleton_methods(all = true) = %x{
-    return rbMethodNames(rbDescOf(self).descSingletonMethods, true)
+    d := rbDescOf(self)
+    out := rbMethodNames(d.descSingletonMethods, true)
+    for d = rbDescOf(d.descSuperclass); bool(all) && d != nil && !d.descAll; d = rbDescOf(d.descSuperclass) {
+      for _, k := range d.descSingletonMethods {
+        if !slices.Contains(out.s, Symbol(k.name)) {
+          out.s = append(out.s, Symbol(k.name))
+        }
+      }
+    }
+    return out
   }
 
   # public_methods(false) is the singleton methods; with true MRI adds Module's and Object's, which this leaves out (ponytail).

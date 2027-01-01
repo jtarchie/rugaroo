@@ -20,7 +20,10 @@ type rbMethodInfo struct {
 	arity  int
 	loc    string // " file:line" of a user def; MRI shows none for C methods, which the prelude's stand for
 	single bool   // a singleton method: Recv.name, its owner a rbSingletonClass
-	known  bool   // false: taken from an untyped receiver, so only name and receiver are known
+	// ownerName and private are of a method found by a computed name (rbMethodNamed), whose owner is looked up by name
+	ownerName string
+	private   bool
+	known     bool // false: taken from an untyped receiver, so only name and receiver are known
 }
 
 // Method_Any is the untyped view a class switch and rbFrom ask for.
@@ -73,6 +76,28 @@ func rbMethodCallDyn(dyn func(any, ...any) any, recv any, info *rbMethodInfo, ar
 		panic(NewNotImplementedError(Ref(String("rugaroo: " + info.name + " cannot be called without its signature (decision 141)"))))
 	}
 	return dyn(recv, args...)
+}
+
+// rbMethodNamed is a gem's `x.method(name)` with a computed name: a Method for its reflection, which cannot be called
+// (decision 665). find answers what the program knows of the method by the receiver's class; a core method, or one of a
+// class object, is unknown, and asking for its arity raises NotImplementedError.
+func rbMethodNamed(recv any, name string, public bool, find func(class int, name string) *rbMethodInfo) *Method[any] {
+	recv = rbUnbox(recv)
+	info := find(rbClassID(recv), name)
+	if info == nil {
+		return &Method[any]{recv: recv, info: &rbMethodInfo{name: name, key: "?#" + name}}
+	}
+	cls := rbClassOf(recv)
+	if public && info.private {
+		panic(NewNameError(Ref(String("undefined private method '" + name + "' for class '#<Class:" + string(cls.Name()) + ">'"))))
+	}
+	all, _ := rbAncestorsOf(cls)
+	for _, k := range all {
+		if m, ok := k.(ModuleI); ok && string(m.Name()) == info.ownerName {
+			info.owner = m
+		}
+	}
+	return &Method[any]{recv: recv, info: info}
 }
 
 // rbMethodKnown is info, or NotImplementedError for what a Method taken from an untyped receiver cannot know.

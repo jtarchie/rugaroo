@@ -115,10 +115,23 @@ type cachedFile struct {
 	sum int
 }
 
+// rewriteParsed makes the rewrites that need only a file's syntax.
+func (c *Compiler) rewriteParsed(f *File, name string) {
+	c.unrollRequires(f, name)
+	splitNilChains(f.Root)
+	if at := realPath(name); slices.ContainsFunc(c.gemDirs, func(dir string) bool { return within(realPath(dir), at) }) { // gemFile, before f knows its path
+		tapAppends(f.Root)
+	}
+}
+
 // parseSource is parseFile for a program's source or gem file, answered from the compile's cache when it holds it.
 func (c *Compiler) parseSource(ctx context.Context, name string, src []byte) (*File, error) {
 	if c.srcCache == nil || c.env.NoFileReuse { // no cache: a scan outside a compile (gemRequires)
-		return parseFile(ctx, c.parser, name, src, originSource)
+		f, err := parseFile(ctx, c.parser, name, src, originSource)
+		if err == nil {
+			c.rewriteParsed(f, name)
+		}
+		return f, err
 	}
 	k := fileKey{name, string(src)}
 	if cf := c.srcCache.files[k]; cf != nil {
@@ -129,6 +142,7 @@ func (c *Compiler) parseSource(ctx context.Context, name string, src []byte) (*F
 	if err != nil {
 		return nil, err
 	}
+	c.rewriteParsed(f, name)
 	c.srcCache.files[k] = &cachedFile{f: f, sum: nodeSum(f.Root, nil)}
 	c.filesUsed = append(c.filesUsed, k)
 	return f, nil

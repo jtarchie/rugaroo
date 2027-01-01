@@ -1532,7 +1532,7 @@ func (f *fctx) blockArg0(n parser.Node, m *Method, env map[string]Type, block pa
 			// a class-body DSL block that does not compile on its lexical self (`section(:a) { item 1 }`, the
 			// gem instance_eval-ing it on another object): its self is the one it is called with (decision 324)
 			err := f.try(func() { f.probe(func() { f.genClosure(n, block, m.Block, maps.Clone(env)) }) })
-			if fn, ok := f.rebindableBlock(n, b, false); ok && err != nil {
+			if fn, ok := f.rebindableBlock(n, b, false); ok && (err != nil || f.c.reboundBlocks[b]) {
 				return fn
 			}
 		}

@@ -21,8 +21,8 @@ func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) 
 	if f.blockNewTable(n, ann, *exp) {
 		return f.widenBlockNewSeed(n, exp) // `g = Array.new(n) { [0, 0] }` whose rows are written (decision 551)
 	}
-	if ann == nil && *exp == nil && f.lenient() && f.freshContainer(n.Value) {
-		if _, call := n.Value.(*parser.CallNode); call && f.storesInto(n.Name, f.holdsStrings(n.Value)) {
+	if ann == nil && *exp == nil && f.lenient() && (f.freshContainer(n.Value) || literalArms(n.Value)) {
+		if _, lit := n.Value.(*parser.ArrayNode); !lit && f.storesInto(n.Name, f.holdsStrings(n.Value)) {
 			return f.widenFreshSeed(n, exp)
 		}
 	}
@@ -67,6 +67,21 @@ func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) 
 	return tc.Args[0]
 }
 
+// literalArms reports `cond ? [x] : []`, an Array literal whichever arm runs (terminal-table's rows, decision 665).
+func literalArms(n parser.Node) bool {
+	v, ok := n.(*parser.IfNode)
+	if !ok {
+		return false
+	}
+	els, ok := v.Subsequent.(*parser.ElseNode)
+	if !ok || v.Statements == nil || els.Statements == nil {
+		return false
+	}
+	_, a := soleStmt(v.Statements).(*parser.ArrayNode)
+	_, b := soleStmt(els.Statements).(*parser.ArrayNode)
+	return a && b
+}
+
 // widenFreshSeed is widenSeed for a gem's `keys = s.split(".")`, a new Array nothing else holds: what the gem then
 // stores in it widens it as it widens a literal (i18n's `keys.map! { |k| k.to_sym }`; decision 662).
 func (f *fctx) widenFreshSeed(n *parser.LocalVariableWriteNode, exp *Type) Type {
@@ -84,6 +99,28 @@ func (f *fctx) widenFreshSeed(n *parser.LocalVariableWriteNode, exp *Type) Type 
 	}
 	return tc.Args[0]
 }
+
+// freshUntyped is a gem's `keys = h.keys` of an untyped h, whose elements the gem then replaces (amazing_print's
+// `keys.map! { |k| [k, h[k]] }`): only the run knows the Array's element type, which would refuse them, so what a core
+// Hash or Array just made is held as Array[untyped] (decision 665).
+func (f *fctx) freshUntyped(n *parser.LocalVariableWriteNode, ann, exp Type) (expr, bool) {
+	call, ok := n.Value.(*parser.CallNode)
+	if !ok || ann != nil || exp != nil && !isAny(exp) || !f.lenient() || call.Receiver == nil || !madeByCore[call.Name] || !f.storesInto(n.Name, false) || !isAny(f.probeType(call.Receiver, nil)) {
+		return expr{}, false
+	}
+	recv := f.newTmp()
+	f.define(goExpr(recv), goCall("any", "", xOf(f.genExpr(call.Receiver, nil))))
+	on := *call
+	on.Receiver = &exprNode{Node: call.Receiver, e: expr{x: goExpr(recv), typ: TAny{}}}
+	val := f.genExpr(&on, nil)
+	if isAny(val.typ) {
+		val.x = goCall("rbFreshAny", "", goExpr(recv), val.x)
+	}
+	return val, true
+}
+
+// madeByCore are the methods whose value a core Array or Hash makes anew.
+var madeByCore = setOf("keys", "values", "map", "collect", "flat_map", "select", "filter", "reject", "sort", "sort_by", "reverse", "rotate", "uniq", "compact", "flatten", "take", "drop")
 
 // storesInto reports a body that puts elements in the Array local name holds, other than a String written in place in an
 // Array of Strings (parser's source_lines), which widens nothing.

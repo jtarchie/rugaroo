@@ -1,6 +1,6 @@
 # rbs_inline: enabled
 
-# Loaded when a file calls private_methods or protected_methods (decision 416): as Kernel methods every object answers
+# Loaded when a file calls private_methods, protected_methods or public_methods (decision 416): as Kernel methods every object answers
 # them, and a program with a computed send would compile every class's method tables for them.
 module Kernel
   # The private and protected methods its class defines (drb's check_insecure_method refuses them, decision 416).
@@ -18,6 +18,11 @@ module Kernel
     out := rbMethodNames(d.descPrivateSingletonMethods, true)
     return &out
   }
+
+  # Its class's public methods (thor asks whether a command is one, decision 665); a class object's are Module's.
+  # ponytail: not the object's own singleton methods
+  #: (?bool) -> Array[Symbol]
+  def public_methods(all = true) = self.class.public_instance_methods(all)
 
   #: (?bool) -> Array[Symbol]
   def protected_methods(all = true) = self.class.protected_instance_methods(all)

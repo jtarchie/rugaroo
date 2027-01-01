@@ -15,7 +15,7 @@ func (c *Compiler) markSuperBridges() {
 			continue
 		}
 		for _, m := range mod.MethodList {
-			if m.Kind != kindDef || m.Block != nil || m.generic() || m.Name == "method_missing" || m.Name == "respond_to_missing?" {
+			if m.Kind != kindDef || m.Block != nil && !c.bridgesBlock(m) || m.generic() || m.Name == "method_missing" || m.Name == "respond_to_missing?" {
 				continue
 			}
 			m.superBridge = containsSuper(m.Node.Body) && c.superSig(m) == nil
@@ -24,6 +24,17 @@ func (c *Compiler) markSuperBridges() {
 			}
 		}
 	}
+}
+
+// bridgesBlock reports a gem module's method whose super passes its block on through a bridge, as it is: thor's
+// Invocation#initialize(args = [], options = {}, config = {}, &block), whose super is Thor::Base's (decision 665).
+func (c *Compiler) bridgesBlock(m *Method) bool {
+	return c.gemFile(m.File) && !m.Iterator && m.Block.Self == nil && anyRestBlock(m.Block) && plainParams(m)
+}
+
+// plainParams reports that m takes positional parameters only, and no rest.
+func plainParams(m *Method) bool {
+	return !slices.ContainsFunc(m.Params, func(p Param) bool { return p.Rest || p.KwRest || p.Keyword || p.Post || p.Out })
 }
 
 // hasNextDef reports whether some class including m's module defines m's name after it in its lookup order.

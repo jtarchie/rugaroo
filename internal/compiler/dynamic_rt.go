@@ -201,6 +201,9 @@ func (c *Compiler) emitDynEach() {
 	body := textStmts(dynEachHead)
 	sw := body[len(body)-1].(*ast.TypeSwitchStmt)
 	r, yield := id("r"), id("yield")
+	for i, o := range c.ownEachArms("each") { // before the container each of them is (decision 665)
+		sw.Body.List = slices.Insert(sw.Body.List, i, ast.Stmt(caseOf(xs(o.head), textStmts("for x := range r."+o.fn+"().seq {\n\tyield(x)\n}\n")...)))
+	}
 	seen := map[string]bool{}
 	viaDyn := false // an each no shape below fits (a forwarder's `each(*args, &block)`, rubocop's Config): through its Dyn wrapper (decision 444)
 	for _, cls := range c.classList {

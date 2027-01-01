@@ -52,7 +52,11 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 					queue = append(body, queue...)
 					return
 				}
-				if loadTime && n.Receiver == nil && slices.Contains([]string{"include", "extend", "prepend"}, n.Name) {
+				if body, ok := c.defMacro(f, cls, n); ok {
+					queue = append(body, queue...)
+					return
+				}
+				if loadTime && n.Receiver == nil && !ownMixinName(n) && slices.Contains([]string{"include", "extend", "prepend"}, n.Name) {
 					n = c.mixinOnce(ctx, f, n, scope)
 				}
 				if !isDescribe(n) { // a describe's block is a class body, collected as one
@@ -68,6 +72,10 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 			case *parser.AliasMethodNode:
 				c.addAlias(f, cls, n, n.NewName, n.OldName)
 			case *parser.ClassVariableWriteNode:
+				if each := cvarChain(n); each != nil {
+					queue = append(each, queue...)
+					return
+				}
 				c.scanAnon(ctx, f, n.Value, scope) // liquid's `@@global_strainer = Class.new(Strainer) do ... end` (decision 331)
 				c.addClassVar(f, cls, n, scope)
 			case *parser.UndefNode:
@@ -79,6 +87,7 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 			case *parser.ModuleNode:
 				c.collectModule(ctx, f, n, scope)
 			case *parser.ConstantWriteNode:
+				n = c.foldedConst(f, n, scope)
 				if mf, v := c.collectMacroConst(ctx, f, n.Value, scope); mf != f {
 					made := *n
 					made.Value = v
@@ -619,6 +628,17 @@ func (c *Compiler) collectRefine(ctx context.Context, f *File, n *parser.CallNod
 	return true
 }
 
+// ownMixinName is `prepend :root do ... end`, a class's own method with Module#prepend's name (rouge's lexers): a mixin
+// takes modules and no block (decision 665).
+func ownMixinName(n *parser.CallNode) bool {
+	if n.Name != "include" && n.Name != "extend" && n.Name != "prepend" {
+		return false
+	}
+	_, blk := n.Block.(*parser.BlockNode)
+	_, sym := firstArg(callArgs(n)).(*parser.SymbolNode)
+	return blk && sym
+}
+
 // rejectUnsupportedDecl reports a class-body declaration rugaroo recognizes but
 // does not implement, with a clearer message than the load-time call fallback
 // would give.
@@ -647,7 +667,7 @@ func (c *Compiler) collectClassCall(ctx context.Context, f *File, cls *Class, n 
 	if c.collectAutoloadLoop(ctx, f, n, scope) {
 		return true
 	}
-	if n.Receiver != nil || c.ownForwardable(f, cls, n.Name) {
+	if n.Receiver != nil || c.ownForwardable(f, cls, n.Name) || ownMixinName(n) {
 		return false
 	}
 	c.rejectUnsupportedDecl(f, n)
@@ -746,6 +766,9 @@ func (c *Compiler) collectBodyPrepend(f *File, n *parser.CallNode, scope []*Clas
 		recv, single = sc.Receiver, true
 	}
 	for _, a := range callArgs(n) {
+		if isSelf(a) && len(scope) > 0 { // `Module.prepend(self)` in module M (zeitwerk): M
+			a = constPathNode(scope[len(scope)-1].RubyName, a.GetLocation())
+		}
 		c.prepends = append(c.prepends, pendingPrepend{targetRef: constRef{node: recv, scope: scope, file: f}, singleton: single, mod: constRef{node: a, scope: scope, file: f}})
 	}
 }
@@ -876,7 +899,7 @@ func declares(n parser.Node) bool {
 			*parser.ConstantPathWriteNode, *parser.AliasMethodNode, *parser.UndefNode:
 			return true, false
 		case *parser.CallNode:
-			return x.Receiver == nil && classBodyDecls[x.Name], true
+			return x.Receiver == nil && classBodyDecls[x.Name] && !ownMixinName(x), true
 		}
 		return false, true
 	})

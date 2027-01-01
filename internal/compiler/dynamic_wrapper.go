@@ -389,6 +389,9 @@ func (c *Compiler) shareableClass(w dynWrapper, name string) bool {
 	if dynPinned[name] && !c.moduleCmp(w.e.M) {
 		return false
 	}
+	if cls.throughOwnEach(w.e.M) { // it calls the class's own Each on self, which no arm's interface names (decision 665)
+		return false
+	}
 	if cls == c.classes["TrueClass"] || cls == c.classes["FalseClass"] { // true and false answer these IDs, and Boolean's own method (frozen?) is theirs, not the Object's this class resolves
 		if e := c.classes["Boolean"].lookup(name); e != nil && e.Owner == c.classes["Boolean"] {
 			return false

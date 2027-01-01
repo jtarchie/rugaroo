@@ -161,6 +161,17 @@ func (c *Compiler) addInclude(f *File, n *parser.CallNode, cls *Class, a parser.
 	cls.Includes = append(cls.Includes, inc)
 }
 
+// superMissing reports a gem's Class.new literal whose superclass is a constant nothing defines (amazing_print's
+// `Class.new(IRB::Formatter)`, for a program in irb): the call raises NameError, as MRI's does (decision 665).
+func (c *Compiler) superMissing(cls *Class) bool {
+	r := cls.superRef
+	if !cls.anonMade || !c.gemFile(r.file) {
+		return false
+	}
+	k, v := c.lookupConst(r.file, r.node, r.scope)
+	return k == nil && v == nil
+}
+
 // superclassOf resolves cls's superclass (nil for modules and BasicObject)
 // and checks that every reopening that names one names the same class.
 func (c *Compiler) superclassOf(cls *Class) *Class {
@@ -168,6 +179,8 @@ func (c *Compiler) superclassOf(cls *Class) *Class {
 	switch {
 	case cls.superInst != nil: // a generic superclass's instance (decision 309)
 		sup = cls.superInst
+	case cls.superRef != nil && c.superMissing(cls):
+		sup = c.classes["Object"]
 	case cls.superRef != nil:
 		sup = c.resolveClassRef(cls.superRef)
 		if c.isNumericMod(sup) { // a user `< Numeric` class: an Object with Comparable, not one of the closed Numeric set (decision 365)

@@ -1867,6 +1867,23 @@ func NewHash[K, V comparable]() *Hash[K, V] {
 type Array_Any interface{ _ToAny() *Array[any] }
 type Hash_Any interface{ _ToAny() *Hash[any, any] }
 
+// rbFreshAny is made, what a call on recv answered: an Array a core Array or Hash has just made, as an Array of untyped
+// elements, so it takes any (decision 665). A program's own class may answer an Array it holds, so that one is itself.
+func rbFreshAny(recv, made any) any {
+	type classed interface{ _ClassID() int }
+	k, ok := recv.(classed)
+	a, isArray := made.(Array_Any)
+	if !ok || !isArray {
+		return made
+	}
+	for _, core := range []any{&Array[any]{}, &Hash[any, any]{}} {
+		if c, ok := core.(classed); ok && c._ClassID() == k._ClassID() {
+			return a._ToAny()
+		}
+	}
+	return made
+}
+
 // rbNum2Long is MRI's NUM2LONG for a Float argument: truncated, a RangeError past Integer's range (decision 181).
 func rbNum2Long(f Float) Integer {
 	v := float64(f)

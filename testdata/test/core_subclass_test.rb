@@ -7,6 +7,17 @@ require "time"
 
 # Decision 632: a program's subclass of a core class is a core value to every type test, and keeps its class.
 module CoreSubclassTests
+  class OwnSet < Set
+    def each
+      yield 7
+      self
+    end
+  end
+
+  class OwnSetKid < OwnSet; end
+  class PlainSet < Set; end
+  class PlainSetKid < PlainSet; end
+
   class Str < String
     def own = "own #{size}"
   end
@@ -774,6 +785,10 @@ module CoreSubclassTests
       assert_equal [Stamped, Stamped, Stamped], [t.utc.class, t.localtime.class, t.gmtime.class]
       assert_same t, t.utc
       assert_equal [:x, 3600], [t.mark(:x).tag, t.utc_offset]
+    end
+
+    def test_a_set_subclass_of_a_subclass
+      assert_equal [[7], [7], [1], [3]], [OwnSet.new([1]).map { |x| x }, OwnSetKid.new([1]).sort, OwnSetKid.new([1]).to_a, PlainSetKid.new([3]).to_a]
     end
   end
 end

@@ -108,6 +108,9 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		// the target depends on the includer: its bridge calls it (superBridges)
 		env := map[string]Type{"Self": f.selfType}
 		codes, _ := f.genArgs(n, f.c.bridgeShape(f.m), env, f.superArgs(n, args, forwarding), nil)
+		if f.m.Block != nil {
+			codes = append(codes, f.superBlock(n, f.m, env))
+		}
 		ret := subst(f.m.Ret, env)
 		if f.m.Ret == nil && f.m.inferring { // while the method's own return is still being inferred, the super value is untyped (bindata's `v, p, q = super(...)`)
 			ret = TAny{}
@@ -152,7 +155,7 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 	if e.M.Block != nil {
 		blk := f.superBlock(n, e.M, env)
 		if e.M.Iterator {
-			return f.superLoop(e, codes, blk)
+			return f.superLoop(e, f.superModuleCall(e, codes), blk)
 		}
 		if restIdx >= 0 {
 			codes = slices.Insert(codes, restIdx, blk)
@@ -164,10 +167,10 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 }
 
 // superLoop is super to a parent that is a Go iterator: a loop over it calls blk, as the parent's yield would.
-func (f *fctx) superLoop(e *entry, codes []ast.Expr, blk ast.Expr) expr {
+func (f *fctx) superLoop(e *entry, seq, blk ast.Expr) expr {
 	fn := f.newTmp()
 	f.define(goExpr(fn), blk)
-	loop := &ast.RangeStmt{Tok: token.DEFINE, X: f.superModuleCall(e, codes)}
+	loop := &ast.RangeStmt{Tok: token.DEFINE, X: seq}
 	vars := make([]ast.Expr, len(e.M.Block.Params))
 	for i := range vars {
 		vars[i] = ast.NewIdent(f.newTmp())
@@ -426,6 +429,10 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 			at = restIdx
 		}
 		return slices.Insert(slices.Clone(codes), at, f.superBlock(n, m, env))
+	}
+	if e.M.Iterator {
+		seq := callOf(ast.NewIdent(freeFuncName(e.M)+targs), append([]ast.Expr{embeddedSuper(f.owner, goExpr(f.selfCode))}, codes...)...)
+		return f.superLoop(e, seq, f.superBlock(n, e.M, env))
 	}
 	if e.M.Block != nil { // Thread#initialize's block (decisions 223, 239)
 		codes = withBlock(e.M)

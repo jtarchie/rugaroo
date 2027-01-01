@@ -110,6 +110,9 @@ func (f *fctx) genClassLiteral(n *parser.CallNode, expected Type) (expr, bool) {
 		return f.genRunClass(n, site), true
 	}
 	if cls := f.c.anonClasses[n]; cls != nil {
+		if cls.superRef != nil && f.c.superMissing(cls) {
+			return f.genConstRead(cls.superRef.node), true
+		}
 		return f.genAnonClass(n, cls, expected), true
 	}
 	return expr{}, false

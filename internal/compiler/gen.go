@@ -1274,6 +1274,7 @@ func symbolBlock(ba *parser.BlockArgumentNode, name string, count int) *parser.B
 // genCallStmt is a call in statement position: an iterator with a block
 // (literal, `&:name` or `&proc`) becomes a loop.
 func (f *fctx) genCallStmt(n *parser.CallNode, t tail) {
+	n = f.eachBang(n)
 	if t.kind == tailNone {
 		n = f.encEachChar(n)
 	}

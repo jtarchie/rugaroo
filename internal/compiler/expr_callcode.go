@@ -31,15 +31,19 @@ func closed(t Type, env map[string]Type) Type {
 	return s
 }
 
-// nilableFetch reroutes Hash#fetch whose default may be nil: MRI returns that nil, so the result is V? (decision 12).
+// nilableFetch reroutes Hash#fetch and Array#fetch whose default may be nil: MRI returns that nil, so the result is V?
+// (decisions 12, 665).
 func (f *fctx) nilableFetch(m *Method, recvT Type, args []parser.Node, block parser.Node) *entry {
-	if m.Name != "fetch" || m.Owner == nil || m.Owner.RubyName != "Hash" || len(args) != 2 || block != nil {
+	if m.Name != "fetch" || m.Owner == nil || m.Owner.RubyName != "Hash" && m.Owner.RubyName != "Array" || len(args) != 2 || block != nil {
 		return nil
 	}
 	var d expr
 	f.probe(func() { d = f.genExpr(args[1], nil) })
 	if !isNil(d.typ) && !isOpt(d.typ) && !isAny(d.typ) {
 		return nil
+	}
+	if m.Owner.RubyName == "Array" {
+		return f.overloadOwner(m, recvT).lookup("__nilable_fetch")
 	}
 	return f.overloadOwner(m, recvT).lookup("__fetch_opt")
 }
@@ -471,6 +475,9 @@ func receiverEnv(e *entry, recv expr) map[string]Type {
 		for i, p := range rt.C.TypeParams {
 			if i < len(rt.Args) {
 				classEnv[p] = rt.Args[i]
+				if isNil(rt.Args[i]) { // a Hash[nil, V] is Go's *Hash[any, V], so its key is not the call's argument's type (thor's `groups.delete(nil)`, decision 665)
+					classEnv[p] = TAny{}
+				}
 			}
 		}
 		env = composeEnv(e.Env, classEnv)
@@ -599,7 +606,7 @@ func kernelModuleFunction(m *Method, recv Type) bool {
 	if !kernelMeta(recv) || m.Owner == nil || m.Owner.RubyName != "Kernel" {
 		return false
 	}
-	if kernelModuleNames[m.Name] {
+	if m.gemKernelFn || kernelModuleNames[m.Name] {
 		return true
 	}
 	for pub := range kernelModuleNames { // an overload twin (`__Integer_string`, decision 12) stands in for its public method
