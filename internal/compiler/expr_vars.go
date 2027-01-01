@@ -298,7 +298,13 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		return f.genClassVarExpr(n)
 	case *parser.InstanceVariableReadNode:
 		f.noMemberIvar(n, n.Name)
-		return f.genIvarRead(n)
+		e := f.genIvarRead(n)
+		if f.lenient() && e.encoding() == "" && isClass(stripOpt(e.typ), "String") {
+			if enc := f.gemIvarEnc(n.Name); enc != "" {
+				return e.withEnc(enc)
+			}
+		}
+		return e
 	case *parser.InstanceVariableWriteNode:
 		if f.owner == nil || !f.c.isData(f.owner) { // a Data's raises FrozenError, whatever the name
 			f.noMemberIvar(n, n.Name)

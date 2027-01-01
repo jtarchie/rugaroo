@@ -18,7 +18,7 @@ func (c *Compiler) markSuperBridges() {
 			if m.Kind != kindDef || m.Block != nil || m.generic() || m.Name == "method_missing" || m.Name == "respond_to_missing?" {
 				continue
 			}
-			m.superBridge = containsSuper(m.Node.Body) && c.inheritedSig(m) == nil
+			m.superBridge = containsSuper(m.Node.Body) && c.superSig(m) == nil
 			if m.superBridge && m.Name == "initialize" && !c.hasNextDef(m) {
 				m.superBridge = false // super reaches Object#initialize in every includer: a no-op, whatever it passes
 			}

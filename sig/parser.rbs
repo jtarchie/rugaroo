@@ -1,0 +1,25 @@
+# The parser gem ships no signatures; this is what an example's `rbs validate` needs (rugaroo compiles the gem itself from a traced run).
+module Parser
+  class SyntaxError < StandardError
+    def diagnostic: () -> untyped
+  end
+
+  class Ruby33
+    def initialize: () -> void
+    def diagnostics: () -> untyped
+    def parse: (Source::Buffer buffer) -> untyped
+  end
+
+  module AST
+    class Node
+      def children: () -> Array[untyped]
+      def loc: () -> untyped
+    end
+  end
+
+  module Source
+    class Buffer
+      def initialize: (String name, ?Integer first_line, ?source: String?) -> void
+    end
+  end
+end

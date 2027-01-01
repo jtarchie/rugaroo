@@ -24,3 +24,20 @@ p SolveEnv.new.run
 
 require "solve_named"
 p SolveNamed.render(SolveNamed.build, :Plain) { :extra }
+
+# What the parser gem does (decision 659): a racc action assigns its own parameter, `dup` is redefined after an alias
+# kept it, and a slice is taken of a source kept in UTF-32.
+require "solve_reduce"
+p SolveReduce.new.run([1, "a", ["x"]])
+
+require "solve_dup"
+sd_a = SolveDup.new(:a)
+sd_b = sd_a.updated(:b)
+p sd_a.type, sd_b.type, sd_a.dup.equal?(sd_a), sd_a.clone.equal?(sd_a), sd_b.frozen?
+sd_c = SolveDupLoud.new(:c)
+sd_d = sd_c.updated(:d)
+p sd_d.class, sd_d.loud, sd_c.loud
+
+require "solve_enc"
+se = SolveEnc.new("a = \"é\"; bcd\n")
+p se.slice(0, 3), se.slice(5, 1), se.slice(8, 4), se.slice(8..10), se.slice(2)

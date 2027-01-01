@@ -686,6 +686,11 @@ func (f *fctx) encChar(n parser.Node, recv expr, enc, name string, args []parser
 		}
 		x := f.probeEnc(a)
 		if !isClass(x.typ, "String") {
+			if t := stripOpt(x.typ); name == "[]" && len(args) == 2 && !f.encASCII(enc) && (isAny(t) || isOpt(x.typ) && f.lenient() && isClass(t, "Integer")) {
+				// parser's `@slice_source[start, length]`: positions, as no Regexp matches a UTF-16 or UTF-32 String
+				mapped[i] = plainNode(expr{x: f.coerce(a, f.genExpr(a, nil), f.cls("Integer")), typ: f.cls("Integer")})
+				continue
+			}
 			if !isClass(x.typ, "Integer") && !isClass(x.typ, "Range") {
 				return expr{}, false
 			}

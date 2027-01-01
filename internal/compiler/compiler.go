@@ -432,6 +432,7 @@ type refineState struct {
 	noNilDefer          bool                        // options.noNilDefer
 	keptOpen            map[string]bool             // options.KeptOpen
 	openTyped           map[string]Type             // the ivars openIvarType typed, by Class@name
+	gemIvarEncs         map[string]string           // gemIvarEnc's answers by ivar name
 	openUsed            *[]string                   // options.openUsed
 	openVetoed          *[]string                   // options.openVetoed
 	noFloatWiden        bool                        // options.NoFloatWiden

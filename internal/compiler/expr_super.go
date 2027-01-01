@@ -42,7 +42,7 @@ func (f *fctx) includedSuper(e *entry) *entry {
 // superEntry is the method super calls: the inherited signature's, a module the class includes first, or for an alias
 // the original name's.
 func (f *fctx) superEntry() *entry {
-	e := f.c.inheritedSig(f.m)
+	e := f.c.superSig(f.m)
 	if me := f.includedSuper(e); me != nil {
 		return me
 	}
@@ -50,6 +50,16 @@ func (f *fctx) superEntry() *entry {
 		return f.aliasSuper()
 	}
 	return e
+}
+
+// superSig is the inherited method a super in m calls: of m's name, or of the one an alias's forwarder stands for.
+func (c *Compiler) superSig(m *Method) *entry {
+	if m.superOf == "" {
+		return c.inheritedSig(m)
+	}
+	old := *m
+	old.Name = m.superOf
+	return c.inheritedSig(&old)
 }
 
 // aliasSuper: `alias on_csend on_send`, the copy's super is on_send's, as MRI's (rubocop's IndentationWidth; decision 444).
