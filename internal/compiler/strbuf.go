@@ -452,7 +452,7 @@ func (f *fctx) strArgSnap(n parser.Node, m *Method, p Param, held bool) bool {
 		return false // it goes in by reference (decision 618)
 	}
 	if !ok && !held && n != nil && f.pass == 2 && m != nil && m.File != nil && (m.File.isPrelude() || f.c.gemFile(m.File)) && (isClass(stripOpt(p.Type), "String") || isAny(p.Type)) { // code K: coerce would refuse it anyway, without naming the method
-		f.strErrorf(n, "a String appended to through an alias (decision 543) reaches `%s`'s parameter `%s`, which may keep, return or change it (%s); pass a copy (`.dup`)", m, p.Name, strings.TrimPrefix(did, "refused: "))
+		f.strErrorf(n, "a String appended to through an alias (decision 543) reaches `%s`'s parameter `%s`, which may keep, return or change it (%s); pass a copy (`.dup`)", f.c.frameLabel(m), p.Name, strings.TrimPrefix(did, "refused: "))
 	}
 	return ok
 }
@@ -1338,7 +1338,7 @@ func (f *fctx) looseArg(n parser.Node, m *Method, p Param, a expr) {
 		return // the copy the error below asks for: nothing else holds it
 	}
 	if ok, did := f.strArgRule(m, p); !ok {
-		f.strErrorf(n, "a String appended to through an alias (decision 543) reaches `%s`'s parameter `%s`, which may keep, return or change it (%s); pass a copy (`.dup`)", m, p.Name, strings.TrimPrefix(did, "refused: "))
+		f.strErrorf(n, "a String appended to through an alias (decision 543) reaches `%s`'s parameter `%s`, which may keep, return or change it (%s); pass a copy (`.dup`)", f.c.frameLabel(m), p.Name, strings.TrimPrefix(did, "refused: "))
 	}
 }
 

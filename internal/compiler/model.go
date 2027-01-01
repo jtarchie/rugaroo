@@ -493,9 +493,10 @@ func (c *Class) markedContainer() bool {
 	return !c.family && c.copiesContainer() && c.File != nil && !c.File.isPrelude() && (len(c.TypeParams) > 0 || len(c.Subclasses) > 0)
 }
 
-// holdsString is a program's direct subclass of String, whose object, not the String it holds, is frozen and copied (emitStrState).
+// holdsString is a program's subclass of String, direct or in a family of them, whose object, not the String it holds, is frozen and copied (emitStrState).
 func (c *Class) holdsString() bool {
-	return !c.family && c.Super != nil && c.Super.RubyName == "String" && heldAs(c, c.Super)
+	top := c.embedder()
+	return top.Super != nil && top.Super.RubyName == "String" && heldAs(top, top.Super)
 }
 
 // objects is Object's own method of that name.

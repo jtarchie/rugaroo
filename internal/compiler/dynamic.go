@@ -522,6 +522,18 @@ func (c *Compiler) sharedStrArm(name, gn string) ast.Stmt {
 	return ifThen(define(xs(s, ok), &ast.TypeAssertExpr{X: id("recv"), Type: goExpr("*StrBuf")}), ok, body...)
 }
 
+// strObjArm is a dispatcher's answer to a `!` edit of an object of the program's String subclass: the plain method's
+// result replaces its text, and the value is the object itself, or nil where nothing changed (decision 662).
+func (c *Compiler) strObjArm(name string) ast.Stmt {
+	plain, o, ok, was, args := strBangPlain(name), id("o"), id("ok"), id("was"), id("args")
+	c.noteDyn(plain)
+	delete(c.dynLazy, plain) // called from here only
+	value := spreadCall(id("rbDyn"+c.dynGoName(plain)), id("how"), goCall("any", "", was), args)
+	return ifThen(define(xs(o, ok), &ast.TypeAssertExpr{X: id("recv"), Type: id("rbStrObj")}), ok,
+		define(xs(was), methodCall(o, "rbStrGet")),
+		retX(goCall("rbStrObjBang", "", strLit(name), o, value, args)))
+}
+
 // dynFallback is a dispatcher's tail before NoMethodError: what a Delegator does not define its object answers, as
 // its method_missing does (decisions 294, 295; Homebrew's `dependables.values.map(&:to_a)` of Requirements; a static
 // call is decision 118's __getobj__ rewrite instead), then the receiver's own method_missing. Every object has
@@ -537,6 +549,9 @@ func (c *Compiler) dynFallback(name, gn string) []ast.Stmt {
 	var out []ast.Stmt
 	if c.hasSharedStrs() {
 		out = append(out, c.sharedStrArm(name, gn))
+	}
+	if strings.HasSuffix(name, "!") && strBangs[name] != "" && c.hasStrObjs() {
+		out = append(out, c.strObjArm(name))
 	}
 	if name != "__getobj__" {
 		out = append(out, redo("o", goCall("rbDelegateObj", "", recv)))

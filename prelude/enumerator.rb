@@ -572,6 +572,18 @@ class Enumerator
       }, any(self), "zip")
     }
 
+    #: () -> Lazy[Array[E]]
+    def __zip_0 = map { |x| [x] }
+
+    #: (Array[untyped], Array[untyped]) -> Lazy[Array[untyped]]
+    def __zip_2(b, c) = __zip_lists([b, c])
+
+    #: (*Array[untyped]) -> Lazy[Array[untyped]]
+    def __zip_many(*lists) = __zip_lists(lists)
+
+    #: (Array[Array[untyped]]) -> Lazy[Array[untyped]]
+    def __zip_lists(lists) = %x{ return rbLazy(Enumerable___ZipRows(self, lists), any(self), "zip") }
+
     #: (?Integer) -> Lazy[[E, Integer]]
     def with_index(offset = 0) = %x{ return rbLazy(rbWithIndex(self.seq, offset), any(self), "with_index") }
 

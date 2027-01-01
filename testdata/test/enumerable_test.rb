@@ -734,4 +734,34 @@ module EnumerableTests
       assert_equal [[1, 5], [2, nil], [1, 6], [2, nil]], seen
     end
   end
+
+  class ZipManyEach
+    include Enumerable #[Integer]
+
+    #: () { (Integer) -> void } -> void
+    def each
+      yield 1
+      yield 2
+    end
+  end
+
+  class ZipManyListsTest < Minitest::Test
+    def test_zip
+      c = ZipManyEach.new
+      assert_equal [[1, 3, "a"], [2, nil, nil]], c.zip([3], ["a"])
+      assert_equal [[1, 3, "a", nil], [2, nil, nil, nil]], c.zip([3], ["a"], [nil])
+      assert_equal [[1], [2]], c.zip
+      assert_equal [[[:a, 1], 1, 2, 3]], { a: 1 }.zip([1], [2], [3])
+      assert_equal [[1, 3, 4], [2, nil, nil]], (1..2).zip([3], [4])
+      seen = [] #: Array[untyped]
+      c.zip([3], ["a"]) { |x, y, z| seen << [x, y, z] }
+      assert_equal [[1, 3, "a"], [2, nil, nil]], seen
+    end
+
+    def test_lazy_zip_stays_lazy
+      assert_equal Enumerator::Lazy, (1..3).lazy.zip([4], [5]).class
+      assert_equal [[1, 4, 5], [2, nil, nil]], (1..Float::INFINITY).lazy.zip([4], [5]).first(2)
+      assert_equal [[1, 4, "a", :x], [2, nil, nil, nil]], (1..Float::INFINITY).lazy.zip([4], ["a"], [:x]).first(2)
+    end
+  end
 end

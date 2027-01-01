@@ -3552,6 +3552,9 @@ func twinFor(cls *Class, e *entry, n *parser.CallNode, args []Type) *entry {
 	base := "__" + overloadBase(e.M.Name) + "_"
 	switch { // a block the method does not take, or none where it takes one: code generation's own choice, made first
 	case n.Block != nil && e.M.Block == nil:
+		if r := manyTwin(e.M, cls, callArgs(n), true); r != nil {
+			return r
+		}
 		if r := blockOverload(cls, base, argc); r != nil {
 			return r
 		}
@@ -3572,6 +3575,9 @@ func twinFor(cls *Class, e *entry, n *parser.CallNode, args []Type) *entry {
 				return r
 			}
 		}
+	}
+	if r := manyTwin(e.M, cls, callArgs(n), false); r != nil {
+		return r
 	}
 	if argc < requiredArgs(e.M) || argc > len(e.M.Params) && !slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Rest }) {
 		if r := cls.lookup(base + strconv.Itoa(argc)); r != nil { // a count the method cannot take: `__<name>_<count>`

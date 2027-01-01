@@ -655,6 +655,9 @@ func (c *Compiler) emitStructClass(cls *Class) {
 	}
 	c.emitDup(cls)
 	c.emitClone(cls)
+	if cls.holdsString() {
+		c.emitStrState(cls)
+	}
 	c.emitCtor(cls)
 }
 

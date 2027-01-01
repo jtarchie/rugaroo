@@ -17,11 +17,6 @@ puts nums.size { |n| n }
 #| (String) -> String
 def ident(x) = x
 puts ident(1)
--- splat_of_non_array.rb --
-# error: main.rb:4: splat of non-array Integer
-#: (*Integer) -> Integer
-def total(*ns) = ns.size
-puts total(*5)
 -- splat_of_tuple.rb --
 # error: main.rb:5: String where Integer is expected
 #: (*Integer) -> Integer

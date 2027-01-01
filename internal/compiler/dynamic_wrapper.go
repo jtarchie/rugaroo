@@ -729,6 +729,21 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 		f.indent--
 		f.closeBlock()
 	}
+	many := cls.lookup(prefix + "many")
+	if many == nil || many.M.generic() || m.File == nil || !m.File.isPrelude() {
+		return
+	}
+	c.resolveMethod(many.M) // `l.concat(a, b)`: any other count (manyTwin)
+	p := many.M.Params[0]
+	envT := maps.Clone(env)
+	maps.Copy(envT, composeEnv(many.Env, env))
+	t := subst(p.Type, envT)
+	f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.NEQ, Y: intLit(strconv.Itoa(req))})
+	f.indent++
+	rest := expr{x: leaf(fmt.Sprintf("rbRest[%s](args, 0, %q)...", c.goType(t), keptName(many.M, p.Type, t))), typ: t}
+	f.emitDynReturn(f.callEntry(&parser.NilNode{}, many, recv, []parser.Node{&exprNode{e: rest}}, nil))
+	f.indent--
+	f.closeBlock()
 }
 
 // enumGiven is made, the Enumerator of a blockless iterator called with one untyped count, showing the Float it was

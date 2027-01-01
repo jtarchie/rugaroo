@@ -1447,6 +1447,36 @@ module MethodTests
       assert_equal 5, Outside.new.q
     end
   end
+  class SplatIntoRestTest < Minitest::Test
+    #: (*untyped) -> Array[untyped]
+    def all(*xs) = xs
+
+    #: (*Integer) -> Integer
+    def total(*ns) = ns.sum
+
+    #: (untyped) -> untyped
+    def u(v) = v
+
+    def test_range
+      assert_equal [1, 2, 3], all(*(1..3))
+      assert_equal 6, total(*(1..3))
+      assert_equal 16, total(4, *(1..3), 6)
+      assert_equal [], all(*(3..1))
+      assert_equal %w[a b], all(*("a".."b"))
+      assert_raises(RangeError) { all(*(1..)) }
+    end
+
+    def test_others
+      assert_equal 5, total(*5)
+      assert_equal [["a", 1]], all(*{ "a" => 1 })
+      assert_equal [], all(*nil)
+      assert_equal ["s"], all(*"s")
+      assert_equal [1, 2], all(*u(1..2))
+      assert_equal [1, 2], [*u(1..2)]
+      assert_equal [1, 2], all(*[1, 2].each)
+    end
+  end
+
 end
 
 class MethodTestsOutside; end

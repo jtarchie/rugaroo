@@ -1105,6 +1105,59 @@ module Enumerable
     return out
   }
 
+  #: () -> Array[Array[E]]
+  def __zip_0 = map { |x| [x] }
+
+  # Any number of lists of any classes: untyped rows, nil where a list has ended (decision 389).
+  #: (*Array[untyped]) -> Array[Array[untyped]]
+  def __zip_many(*lists)
+    out = [] #: Array[Array[untyped]]
+    __zip_rows(lists) { |row| out << row }
+    out
+  end
+
+  #: (Array[Array[untyped]]) { (Array[untyped]) -> void } -> void
+  def __zip_rows(lists) = %x{
+    return func(yield func(*Array[any]) bool) {
+      i := 0
+      for x := range self.Each() {
+        row := make([]any, 1+len(lists.s))
+        row[0] = any(x)
+        for j, l := range lists.s {
+          if i < len(l.s) {
+            row[j+1] = l.s[i]
+          }
+        }
+        i++
+        if !yield(&Array[any]{s: row}) {
+          return
+        }
+      }
+    }
+  }
+
+  # With a block: each row as self is read, nil at the end. The lists are copies, as MRI reads them first.
+  #: () { (Array[E]) -> void } -> void
+  def __zip_0_block
+    each { |x| yield [x] }
+  end
+
+  #: [U, V] (Array[U], Array[V]) { ([E, U?, V?]) -> void } -> void
+  def __zip_2_block(b, c)
+    us = b.dup
+    vs = c.dup
+    i = 0
+    each do |x|
+      yield [x, us[i], vs[i]]
+      i += 1
+    end
+  end
+
+  #: (*Array[untyped]) { (Array[untyped]) -> void } -> void
+  def __zip_many_block(*lists)
+    __zip_rows(lists.map(&:dup)) { |row| yield row }
+  end
+
   # chunk_while, slice_when, slice_before, slice_after and chunk answer an Enumerator that asks the block as it goes, as MRI's.
   #: () { (E, E) -> bool } -> Enumerator[Array[E]]
   def chunk_while = %x{ return rbEnumMade(rbSliceSeq(self.Each(), func(a, b E) bool { return !bool(blk(a, b)) })) }
