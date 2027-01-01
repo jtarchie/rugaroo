@@ -10,13 +10,6 @@ module Parser
     def parse: (Source::Buffer buffer) -> untyped
   end
 
-  module AST
-    class Node
-      def children: () -> Array[untyped]
-      def loc: () -> untyped
-    end
-  end
-
   module Source
     class Buffer
       def initialize: (String name, ?Integer first_line, ?source: String?) -> void
