@@ -822,10 +822,8 @@ func rbFileModeEnc(access, spec string, bin bool) func(*File) {
 	if len(parts) > 1 {
 		if c := rbEncCanon(parts[1]); c != "" {
 			e.intern = c
-		} else {
-			if parts[1] != "-" { // MRI's "no conversion"
-				rbWarnLoc("Unsupported encoding " + parts[1] + " ignored")
-			}
+		} else if parts[1] != "-" { // MRI's "no conversion"
+			rbWarnLoc("Unsupported encoding " + parts[1] + " ignored")
 		}
 	}
 	if e.intern == e.ext {
@@ -941,10 +939,8 @@ func rbSetEncoding(ext, intern any) rbIOEnc {
 		in := rbEncNameArg(intern)
 		if c := rbEncCanon(in); c != "" {
 			e.intern = c
-		} else {
-			if in != "-" {
-				rbWarnLoc("Unsupported encoding " + in + " ignored")
-			}
+		} else if in != "-" {
+			rbWarnLoc("Unsupported encoding " + in + " ignored")
 		}
 	}
 	if e.intern == e.ext {
