@@ -1562,8 +1562,8 @@ func (f *fctx) untypedTwinArg(e *entry, recvT Type, args []parser.Node, block pa
 	prefix := "__" + overloadBase(m.Name) + "_"
 	twin := slices.ContainsFunc(rc.C.methodSet(), func(x entry) bool {
 		rest := strings.TrimPrefix(x.M.Name, prefix)
-		// `__tcp_enum` is the block-less form (net-ftp's `Socket.tcp(host, port)`, decision 416) `__delete_block` the one with a block and `__concat_many` the one for other counts, not by-class twins
-		if rest == x.M.Name || rest == "" || rest[0] == '_' || rest == "enum" || rest == "many" || rest[0] >= '0' && rest[0] <= '9' || x.M.Block != nil {
+		// `__tcp_enum` is the block-less form (net-ftp's `Socket.tcp(host, port)`, decision 416), `__delete_block` the one with a block, `__concat_many` the one for other counts and `__values_at_any` indexAny's, not by-class twins
+		if rest == x.M.Name || rest == "" || rest[0] == '_' || rest == "enum" || rest == "many" || x.M.Name == "__values_at_any" || rest[0] >= '0' && rest[0] <= '9' || x.M.Block != nil {
 			return false
 		}
 		f.c.resolveMethod(x.M) // its parameters, which nothing may have asked for yet
@@ -1706,7 +1706,7 @@ func (f *fctx) runTimeTwin(n parser.Node, e, count *entry, recv expr, args []par
 // untyped (decision 642).
 func (f *fctx) indexAny(n parser.Node, m *Method, recv expr, args []parser.Node, block parser.Node) (expr, bool) {
 	rc, ok := recv.typ.(TClass)
-	if !ok || rc.C != f.c.classes["Array"] || block != nil || len(args) == 0 || f.f == nil || f.f.isPrelude() || f.lenient() || m.File == nil || !m.File.isPrelude() {
+	if !ok || rc.C != f.c.classes["Array"] || block != nil || len(args) == 0 || f.f == nil || f.f.isPrelude() || f.lenient() && m.Name != "values_at" || m.File == nil || !m.File.isPrelude() {
 		return expr{}, false
 	}
 	var to string
