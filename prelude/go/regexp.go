@@ -206,8 +206,11 @@ func rbRxCompile(pat, src string, lazy bool) (*rbRxCompiled, error) {
 // compile is the expensive part (large Unicode classes). src words the error a failed compile raises then.
 func rxCompileLazy(pattern, src string) (*rxRegexp, error) {
 	re, err := regexp.Compile(pattern)
-	if err == nil {
+	if err == nil && (rxAltCompile == nil || !rxLoopsEmpty(pattern)) {
 		return rxNew(re), nil
+	}
+	if err == nil {
+		return rxCompile(pattern) // few, and RE2 stands in where regexp2 takes none
 	}
 	if rxAltCompile == nil {
 		return nil, err //nolint:wrapcheck // RE2's own error, as rxCompile's

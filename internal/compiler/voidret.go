@@ -876,8 +876,13 @@ func (f *fctx) readsCoreVoid(n parser.Node, recv expr, name string, block parser
 	return e != nil && f.c.overCoreVoid(tc.C, e.M, name)
 }
 
-// openIfRead opens m where opensVoid says to.
+// openIfRead opens m where opensVoid says to. A def with no signature that would be a Go iterator, which has no value, is
+// a closure where a call with a block reads its value (decision 669).
 func (c *Compiler) openIfRead(m *Method) {
+	if m.Iterator && m.inferRet && m.Ret == nil && m.Kind == kindDef && m.Node != nil && c.userFile(m.File) {
+		m.Iterator = !c.nameRead(withBlock+defName(m)) || !c.voidRead(m)
+		return
+	}
 	if c.opensVoid(m) {
 		c.openVoid(m)
 	}

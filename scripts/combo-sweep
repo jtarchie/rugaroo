@@ -1,0 +1,175 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Small programs that combine supported features (where a def lives, its parameters, how it starts and ends, how it is
+# called), each run by MRI and by a built rugaroo: what differs, grouped by cause.
+#
+#   go build -o /tmp/rugaroo ./cmd/rugaroo
+#   scripts/combo-sweep /tmp/rugaroo [-n 400] [--seed 1] [-j 6] [--keep DIR] [--only TEXT]
+#
+# A program MRI raises on, or warns about, is dropped: rugaroo may refuse it by design. Every pair of choices is
+# covered first, then the rest is random from the seed. Exit status 1 when anything differs.
+
+require "fileutils"
+require "open3"
+require "optparse"
+require "tmpdir"
+
+opts = { n: 400, seed: 1, jobs: 6 }
+OptionParser.new do |o|
+  o.on("-n N", Integer) { |v| opts[:n] = v }
+  o.on("--seed N", Integer) { |v| opts[:seed] = v }
+  o.on("-j N", Integer) { |v| opts[:jobs] = v }
+  o.on("--keep DIR") { |v| opts[:keep] = v }
+  o.on("--tsv FILE", "every failure: kind, cause, choices") { |v| opts[:tsv] = v }
+  o.on("--only TEXT", "only programs whose choices hold the text") { |v| opts[:only] = v }
+end.parse!
+BIN = File.expand_path(ARGV.fetch(0))
+
+# name => [parameter list, argument list, an expression over them]
+PARAMS = {
+  none: ["", "", "2"], req: %w[n 3 n], opt: ["n = 2", "", "n"], opt_given: ["n = 2", "4", "n"],
+  opt_nil: ["n = nil", "", "(n || 1)"], opt_nil_given: ["n = nil", "5", "(n || 1)"],
+  kw: ["n: 2", "", "n"], kw_given: ["n: 2", "n: 6", "n"], kw_nil: ["n: nil", "", "(n || 1)"],
+  kw_nil_given: ["n: nil", "n: 7", "(n || 1)"], kw_req: ["n:", "n: 3", "n"],
+  splat: ["*ns", "1, 2", "ns.sum"], splat_none: ["*ns", "", "ns.size"], kwsplat: ["**h", "a: 1", "h.size"],
+  mixed: ["a, b = 2, *r, k: 1", "1, k: 3", "(a + b + r.size + k)"]
+}.freeze
+
+GUARDS = {
+  none: nil, enum: "return enum_for(:go%<enum_args>s) unless block_given?", enum_if: "if !block_given?\n  return to_enum(__method__%<enum_args>s)\nend",
+  nil_early: "return if %<x>s > 90", value_early: "return 0 if %<x>s > 90", raise_early: 'raise ArgumentError, "no" if %<x>s > 90'
+}.freeze
+
+# last statements; those with yield need a block
+BODIES = {
+  each_yield: "[1, %<x>s].each { |v| yield v }", map_yield: "[1, %<x>s].map { |v| yield v }",
+  each_with_index_yield: "[5, %<x>s].each_with_index { |v, i| yield v + i }", hash_each_yield: "{ a: %<x>s }.each { |_k, v| yield v }",
+  times_yield: "%<x>s.times { |i| yield i }", range_yield: "(1..%<x>s).each { |i| yield i }",
+  while_yield: "i = 0\nwhile i < %<x>s\n  yield i\n  i += 1\nend", yield_once: "yield %<x>s", yield_then: "r = yield(%<x>s)\nr.to_s + \"!\"",
+  each_if: "if %<x>s.even?\n  [2].each { |v| yield v }\nelse\n  yield 9\nend",
+  value: "%<x>s + 1", string: "s = +\"a\"\ns << %<x>s.to_s\ns", array: "a = []\na << %<x>s\na", hash: "h2 = {}\nh2[:k] = %<x>s\nh2",
+  if_nil: "%<x>s.even? ? %<x>s : nil", if_mod: "%<x>s + 10 if %<x>s.odd?", case_types: "case %<x>s\nwhen 1 then :one\nwhen 2 then \"two\"\nelse 3.5\nend",
+  each_plain: "[1, %<x>s].each { |v| p v }", tally: "[%<x>s, 1, 1].tally", multi: "q, w = %<x>s, 1\n[w, q]",
+  memo: "@memo ||= %<x>s", find: "[1, %<x>s].find { |v| v > 1 }", begin_value: "z = begin\n  Integer(\"z\")\nrescue ArgumentError\n  %<x>s\nend\nz"
+}.freeze
+
+WRAPS = { none: nil, ensure: "ensure\n  puts \"ensured\"", rescue: "rescue ArgumentError\n  nil", rescue_value: "rescue KeyError => e\n  e.message" }.freeze
+
+PLACES = {
+  top: ["%<def>s", "%<call>s"], top_private: ["private\n\n%<def>s", "%<call>s"],
+  class: ["class Box\n%<idef>s\nend\nbox = Box.new", "box.%<call>s"], chained: ["class Box\n%<idef>s\nend", "Box.new.%<call>s"],
+  sub: ["class Base\n%<idef>s\nend\nclass Box < Base\nend\nbox = Box.new", "box.%<call>s"],
+  super: ["class Base\n%<idef>s\nend\nclass Box < Base\n  def go(...) = super\nend\nbox = Box.new", "box.%<call>s"],
+  module: ["module Goes\n%<idef>s\nend\nclass Box\n  include Goes\nend\nbox = Box.new", "box.%<call>s"],
+  singleton: ["class Box\n%<sdef>s\nend", "Box.%<call>s"], module_self: ["module Goes\n%<sdef>s\nend", "Goes.%<call>s"],
+  self_call: ["class Box\n%<idef>s\n  def run = %<call>s\nend", "Box.new.run"],
+  safe_nav: ["class Box\n%<idef>s\nend\nbox = ARGV.empty? ? Box.new : nil", "box&.%<call>s"]
+}.freeze
+
+# a call: [needs the def to take a block, statement]; %<c>s is the call without a block
+USES = {
+  stmt_blk: [true, "%<c>s { |v| p v }"], value_blk: [true, "r = %<c>s { |v| v.to_s }\np r"], blk_twice: [true, "%<c>s { |v| p v }\n%<c>s { |v| puts v + 1 }"],
+  break_blk: [true, "%<c>s { |v| break if v > 1 }\nputs \"after\""], next_blk: [true, "%<c>s { |v| next if v == 1; p v }"],
+  proc_blk: [true, "show = proc { |v| p v }\n%<c>s(&show)"], sym_blk: [true, "p(%<c>s(&:to_s))"],
+  to_a: [:enum, "p %<c>s.to_a"], enum_map: [:enum, "p %<c>s.map { |v| v * 2 }"], enum_next: [:enum, "e = %<c>s\np e.next"],
+  enum_index: [:enum, "%<c>s.each_with_index { |v, i| p [v, i] }"],
+  stmt: [false, "%<c>s"], value: [false, "p %<c>s"], interp: [false, "puts \"<\#{%<c>s}>\""], if: [false, "puts(%<c>s ? \"t\" : \"f\")"],
+  nil_p: [false, "p %<c>s.nil?"], stored: [false, "xs = [%<c>s]\np xs"], twice: [false, "%<c>s\np %<c>s"], equal: [false, "p %<c>s == %<c>s"]
+}.freeze
+
+DIMS = [PLACES, PARAMS, GUARDS, BODIES, WRAPS, USES].freeze
+
+def indent(text, by) = text.gsub(/^(?=.)/, " " * by)
+
+def program(pick)
+  place, params, guard, body, wrap, use = pick
+  ps, args, x = PARAMS[params]
+  yields = BODIES[body].include?("yield")
+  needs, stmt = USES[use]
+  enum = %i[enum enum_if].include?(guard)
+  return if yields == (needs == false) || enum && !yields || needs == :enum && !enum
+
+  forward = { none: "", req: ", n", kw: ", n: n", kw_given: ", n: n", kw_nil: ", n: n", kw_nil_given: ", n: n", kw_req: ", n: n",
+              splat: ", *ns", splat_none: ", *ns", kwsplat: ", **h", mixed: ", a, b, *r, k: k" }.fetch(params, ", n")
+  lines = [GUARDS[guard] && format(GUARDS[guard], x: x, enum_args: forward), format(BODIES[body], x: x)].compact.join("\n")
+  make = lambda do |name|
+    "def #{name}#{"(#{ps})" unless ps.empty?}\n#{indent(lines, 2)}\n#{"#{WRAPS[wrap]}\n" if WRAPS[wrap]}end"
+  end
+  call = args.empty? ? "go" : "go(#{args})"
+  head, recv = PLACES[place]
+  return if place == :self_call && (needs || stmt.include?("\n"))
+
+  # `go(3)(&show)` is no Ruby: a passed block joins the arguments
+  c = format(recv, call: call)
+  stmt = stmt.gsub(/%<c>s\((&[^)]+)\)/) { args.empty? ? "%<c>s(#{Regexp.last_match(1)})" : "%<cut>s, #{Regexp.last_match(1)})" }
+  tail = stmt.gsub("%<cut>s", c.chomp(")")).gsub("%<c>s", c)
+  "#{format(head, def: make["go"], idef: indent(make["go"], 2), sdef: indent(make["self.go"], 2), call: call)}\n#{tail}\n"
+end
+
+# every pair of choices at least once (greedy), then random ones
+def picks(n, rng)
+  names = DIMS.map(&:keys)
+  seen = {}
+  out = []
+  tries = 0
+  while out.size < n && (tries += 1) < n * 200
+    best = Array.new(tries < n * 100 ? 12 : 1) { names.map { |k| k.sample(random: rng) } }.select { |p| program(p) }
+                .max_by { |p| p.each_with_index.to_a.combination(2).count { |pair| !seen[pair] } }
+    next if best.nil? || out.include?(best)
+
+    best.each_with_index.to_a.combination(2) { |pair| seen[pair] = true }
+    out << best
+  end
+  out
+end
+
+def run(*cmd) = Open3.capture3(*cmd, stdin_data: "")
+
+# the message with what varies from one program to the next taken out
+def cause(err)
+  line = err.lines.grep_v(/^warning: /).map(&:strip).reject(&:empty?).first.to_s
+  line = err.lines.grep(/\.go:\d+|\.rb:\d+:\d+: /).first.to_s.strip if line.start_with?("#") || line.include?("go build")
+  line.gsub(/\S*?([\w.]+\.(?:rb|go)):\d+(:\d+)?:?/, "").gsub(/\b(Box|Base|Goes)\b/, "K").gsub(/\d+/, "N").strip[0, 150]
+end
+
+def check(src, dir, id)
+  file = File.join(dir, "s#{id}.rb")
+  File.write(file, src)
+  want, err, st = run("ruby", "-W0", file)
+  return [:dropped, err.lines.first.to_s] unless st.success?
+
+  got, err, st = run(BIN, "run", file)
+  return [:ok] if st.success? && got == want
+  return [:output, "want #{want.lines.size} lines, first differing: #{want.lines.zip(got.lines).find { |a, b| a != b }.inspect[0, 110]}"] if st.success?
+
+  [err.match?(/^rugaroo: /) ? :compile : :run, cause(err)]
+end
+
+all = picks(opts[:n], Random.new(opts[:seed])).select { |p| opts[:only].nil? || p.join(" ").include?(opts[:only]) }
+results = {}
+Dir.mktmpdir do |dir|
+  queue = Queue.new
+  all.each_with_index { |p, i| queue << [p, i] }
+  queue.close
+  Array.new(opts[:jobs]) do
+    Thread.new { while (p, i = queue.pop) do results[p] = check(program(p), dir, i) end }
+  end.each(&:join)
+end
+
+if opts[:tsv]
+  rows = results.reject { |_, r| r[0] == :ok }
+  File.write(opts[:tsv], rows.map { |p, r| [*r, p.join(" ")].join("\t").tr("\n", " ") }.join("\n"))
+end
+counts = results.values.map(&:first).tally
+bad = results.select { |_, r| %i[compile run output].include?(r[0]) }.group_by { |_, r| r }
+bad.sort_by { |_, ps| -ps.size }.each do |(kind, why), ps|
+  pick, = ps.min_by { |p, _| program(p).size }
+  puts "#{ps.size}  #{kind}  #{why}\n    #{pick.join(" ")}"
+  next unless opts[:keep]
+
+  FileUtils.mkdir_p(opts[:keep])
+  File.write(File.join(opts[:keep], "#{kind}-#{pick.join("-")}.rb"), program(pick))
+end
+puts "#{results.size} programs: #{counts.map { |k, n| "#{n} #{k}" }.join(", ")}; #{bad.size} causes"
+exit 1 unless bad.empty?

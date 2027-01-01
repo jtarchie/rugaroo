@@ -637,7 +637,7 @@ func (r *rxRegexp) withTimeout(ns int64) *rxRegexp { //nolint:unused // the prog
 // when no engine takes the pattern.
 func rxCompile(pattern string) (*rxRegexp, error) {
 	re, err := regexp.Compile(pattern)
-	if err == nil {
+	if err == nil && (rxAltCompile == nil || !rxLoopsEmpty(pattern)) {
 		return rxNew(re), nil
 	}
 	if rxAltCompile != nil {
@@ -646,7 +646,42 @@ func rxCompile(pattern string) (*rxRegexp, error) {
 			return &rxRegexp{alt: rxAheadOr(pattern, alt), pattern: pattern}, nil
 		}
 	}
+	if err == nil {
+		return rxNew(re), nil
+	}
 	return nil, err //nolint:wrapcheck // RE2's own error: rbRegexpErr words it by its code
+}
+
+// rxLoopsEmpty reports a pattern RE2 takes but matches otherwise than Onigmo: one that repeats a group that can match
+// nothing. Onigmo leaves the loop at an empty turn, and regexp2 does; RE2 tries the group's other branches first, so
+// /(?:\w*|\s)*/ took all of "foo bar" for "foo". A group that matches nothing only when all else failed, and captures
+// nothing, comes to the same in both (decision 670).
+func rxLoopsEmpty(pattern string) bool {
+	tree, err := syntax.Parse(pattern, syntax.Perl)
+	return err == nil && rxEmptyLoop(tree)
+}
+
+func rxEmptyLoop(t *syntax.Regexp) bool {
+	if t.Op == syntax.OpStar || t.Op == syntax.OpPlus || t.Op == syntax.OpRepeat { // {1} too: naming its Max would keep every Ruby #max in the program
+		if body := t.Sub[0]; rxCanEmpty(body) && (body.MaxCap() > 0 || !rxEmptyLast(body)) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(t.Sub, rxEmptyLoop)
+}
+
+// rxEmptyLast reports that t tries matching nothing after everything else it could match.
+func rxEmptyLast(t *syntax.Regexp) bool {
+	if !rxCanEmpty(t) {
+		return true
+	}
+	if t.Op == syntax.OpAlternate && slices.ContainsFunc(t.Sub[:len(t.Sub)-1], rxCanEmpty) {
+		return false
+	}
+	if t.Flags&syntax.NonGreedy != 0 && (t.Op == syntax.OpStar || t.Op == syntax.OpQuest || t.Op == syntax.OpPlus || t.Op == syntax.OpRepeat) {
+		return false
+	}
+	return !slices.ContainsFunc(t.Sub, func(s *syntax.Regexp) bool { return !rxEmptyLast(s) })
 }
 
 // rxAhead runs a pattern that is one lookahead, (?=X), on RE2 when X is RE2's: its first match is empty, at the
