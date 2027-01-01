@@ -88,12 +88,15 @@ type sfDef struct {
 	owner  string // the class or module whose body holds the def, by full name (`A::B`, `A::B.self` for its class object); "" at the top level
 	done   bool   // its body was walked: params and yields hold every place
 	copy   string // the copy of the method this is (decision 657)
+	answer int    // what the blocks given to it answer (strFlow.answer)
 	open   []int  // its *rest, **opts and the like, whose arguments the walk does not match
 }
 
 type sfScope struct {
-	vars map[string]int
-	def  *sfDef
+	vars  map[string]int
+	def   *sfDef
+	nexts []int // what a block's `next v` passes
+	broke []int // and its `break v`
 }
 
 type strFlow struct {
@@ -126,6 +129,8 @@ type strFlow struct {
 	reflect  []sfReflect    // instance_variable_get/set calls, which read or write an ivar by name
 	attrs    []*sfDef       // attr_reader/attr_writer/attr_accessor's defs, walked before the program
 	loose    bool           // the fallback's walk (decision 619): it follows the operator writes looseWrite lists
+	broke    []int          // what the breaks out of the block last walked pass
+	throws   map[string]int // what is thrown to each tag (thrown)
 	toS      []looseToS     // `x.to_s` calls, for keepToS
 	tally    []sfTally      // `xs.tally` calls, for checkTally
 	seedOf   map[int]strKey // a seed's place -> the first seed keyed to it, which seedName names
@@ -218,6 +223,7 @@ func (s *strFlow) walk(files []*File) {
 		s.scopes = []*sfScope{{vars: map[string]int{}}}
 		s.stmts(uf.Root.Statements)
 	}
+	s.joinThrows()
 	s.bindEarly()
 	s.bindPending()
 	s.joinFamilies()
@@ -639,6 +645,9 @@ func (s *strFlow) params(ps *parser.ParametersNode, def *sfDef) []int {
 			}
 		}
 	}
+	if b := amperParam(ps); s.loose && def != nil && b != nil && b.Name != nil {
+		s.blockParam(def, *b.Name, b)
+	}
 	return out
 }
 
@@ -707,7 +716,12 @@ func (s *strFlow) blockParams(b parser.Node, feed func(i int) []int) ([]int, []i
 	if body == nil {
 		return nil, ids
 	}
-	return s.eval(body), ids
+	val, sc := s.eval(body), s.scopes[len(s.scopes)-1]
+	if s.loose {
+		val = append(slices.Clone(val), sc.nexts...)
+	}
+	s.broke = sc.broke
+	return val, ids
 }
 
 // soleBlockParam: a block whose parameters are ps takes one, the whole of what it is given, and calls it name.
@@ -806,8 +820,22 @@ func (s *strFlow) eval0(n parser.Node) []int {
 		return s.evalReturn(n)
 	case *parser.YieldNode:
 		s.evalYield(n)
+		if def := s.curDef(); s.loose && def != nil {
+			return []int{s.answer(def)}
+		}
 		return s.opaque(n)
+	case *parser.NextNode:
+		if s.loose {
+			return s.leaveBlock(n.Arguments, false)
+		}
+	case *parser.BreakNode:
+		if s.loose {
+			return s.leaveBlock(n.Arguments, true)
+		}
 	case *parser.LambdaNode:
+		if s.loose {
+			return s.runner(n, "Proc", s.block(n, nil))
+		}
 		s.block(n, nil)
 		return s.opaque(n)
 	case *parser.CallNode:
@@ -1420,7 +1448,11 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 // callValue walks the call's block and answers the call's value.
 func (s *strFlow) callValue(c *sfCall) []int {
 	n := c.n
+	s.noteThrow(c)
 	if out, ok := s.callBlock(c); ok {
+		return out
+	}
+	if out, ok := s.ranValue(c); ok {
 		return out
 	}
 	_, self := n.Receiver.(*parser.SelfNode)
@@ -1939,7 +1971,9 @@ func (s *strFlow) userRets(c *sfCall) []int {
 func (s *strFlow) callBlock(c *sfCall) ([]int, bool) {
 	blk, ok := c.n.Block.(*parser.BlockNode)
 	if !ok {
-		s.eval(c.n.Block)
+		if !s.passBlock(c) {
+			s.eval(c.n.Block)
+		}
 		if s.bin != nil && symbolArg(c.n.Block) != "" {
 			if feed := s.blockFeed(c); feed != nil {
 				s.bin.vals[s.bin.key(s, c.n.Block)] = feed(0)
@@ -1962,6 +1996,12 @@ func (s *strFlow) callBlock(c *sfCall) ([]int, bool) {
 		}
 	}
 	c.blk = params
+	if loopCall(c.n) {
+		val = s.broke
+	}
+	if out, ok := s.blockValue(c, val); ok {
+		return out, true
+	}
 	switch c.n.Name {
 	case "map", "collect", "flat_map":
 		if c.n.Receiver != nil && !c.known {
