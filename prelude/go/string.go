@@ -1583,6 +1583,32 @@ type rbStrObj interface {
 	rbStrSet(s String)
 }
 
+// rbStrObjBang is the edit name of o, an untyped call's receiver: v is what the plain method answered for its text.
+func rbStrObjBang(name string, o rbStrObj, v any, args []any) any {
+	was := o.rbStrGet()
+	t, ok := rbUnbox(v).(String)
+	if !ok {
+		panic(NewNotImplementedError(Ref(String("rugaroo: " + name + " without its arguments answers an Enumerator, which is not supported on a String subclass's object"))))
+	}
+	o.rbStrSet(t)
+	changed := was != t
+	switch {
+	case changed || len(args) == 0:
+	case name == "sub!" || name == "gsub!":
+		changed = rbStrSubbed(was, t, args[0]) != nil
+	case name == "tr!" || name == "tr_s!":
+		changed = rbStrTred(was, t, args[0]) != nil
+	}
+	switch name {
+	case "scrub!", "encode!", "unicode_normalize!", "reverse!", "succ!", "next!":
+		changed = true // these answer the String always
+	}
+	if !changed {
+		return nil
+	}
+	return o
+}
+
 // rbNewArrayDyn is Array.new on a class only the run knows (`x.class.new`).
 func rbNewArrayDyn(args []any) any {
 	blk, args := rbPopBlock(args)

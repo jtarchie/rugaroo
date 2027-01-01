@@ -43,6 +43,7 @@ type sharedArrays struct {
 	defs    map[string]bool
 	seeds   []sharedEdge
 	merges  []sharedEdge // receivers of merge, which changes a Set
+	iters   []sharedEdge // receivers of a loop over an Array
 	seen    map[sharedSeen]bool
 	lits    map[litKey]bool
 	changed map[sharedPlace]bool // the places whose own Array something changes
@@ -92,6 +93,11 @@ func (c *Compiler) findSharedArrays() {
 		s.mark(e, 0)
 	}
 	c.setMerged = s.changed
+	s.seen, s.lits = map[sharedSeen]bool{}, map[litKey]bool{}
+	for _, e := range s.iters {
+		s.mark(e, 0)
+	}
+	c.iterLits = s.lits
 }
 
 func (s *sharedArrays) edge(p sharedPlace, e sharedEdge) { s.in[p] = append(s.in[p], e) }
@@ -225,6 +231,11 @@ func (s *sharedArrays) call(file *File, scope parser.Node, v *parser.CallNode, a
 	if v.Name == "merge" {
 		s.merges = append(s.merges, at(v.Receiver))
 	}
+	if _, lit := unparen(v.Receiver).(*parser.ArrayNode); !lit && v.Block != nil && sharedLoops[v.Name] { // a literal looped over where it is written has its own form (genTupleIterCall)
+		e := at(v.Receiver)
+		e.own = true
+		s.iters = append(s.iters, e)
+	}
 	if sharedChanges(v.Name) {
 		e := at(v.Receiver)
 		e.own = true
@@ -267,6 +278,9 @@ func (s *sharedArrays) callBlock(file *File, scope parser.Node, v *parser.CallNo
 // hashSetMutators are the methods of a Hash or Set that change it and are not Array's or a `!` name. Set#merge is one,
 // Hash#merge is not (setMerged).
 var hashSetMutators = setOf("add", "add?", "store", "update", "default=", "delete?", "subtract", "compare_by_identity")
+
+// sharedLoops are Array's methods that only yield, which a tuple has no form of outside a statement on a literal.
+var sharedLoops = setOf("each", "each_with_index", "reverse_each", "each_index", "each_slice", "each_cons", "each_entry", "each_with_object", "cycle")
 
 // sharedChanges reports a method that changes its receiver.
 func sharedChanges(name string) bool {
@@ -536,13 +550,22 @@ func (s *sharedArrays) markCall(v *parser.CallNode, depth int, sub func(parser.N
 	}
 }
 
-// sharedArray reports a mixed literal of file that something changes as an Array: it is built as one, not as a tuple.
+// sharedArray reports a mixed literal of file that something changes as an Array, or loops over under another name: it is built as one, not as a tuple.
 func (c *Compiler) sharedArray(file *File, n *parser.ArrayNode) bool {
-	if c.noSharedArrays || file == nil || !c.sharedLits[litKey{file.Name, n.Location.StartOffset}] {
+	if file == nil {
 		return false
 	}
-	if c.sharedUsed != nil {
-		*c.sharedUsed = true
+	k := litKey{file.Name, n.Location.StartOffset}
+	used := c.sharedUsed
+	switch {
+	case c.sharedLits[k] && !c.noSharedArrays:
+	case c.iterLits[k] && !c.noIterArrays:
+		used = c.iterUsed
+	default:
+		return false
+	}
+	if used != nil {
+		*used = true
 	}
 	return true
 }

@@ -175,6 +175,7 @@ type Ivar struct {
 	open    bool      // first assigned an unannotated `[]`/`{}` (refineIvars)
 	elems   [2][]Type // what the class's methods put in it
 	scratch bool      // a value-included gem module's: a local of each method (declareGemModuleIvars)
+	over    Type      // what an open Hash.new(default)'s values are, where a store gives one of another class (overDefault)
 	wide    Type      // the container type its stores of Integers among Floats need (decision 652)
 	held    Type      // the type of the parameter that changes it (decision 656)
 	joins   bool      // a user ivar declared by its first write, unannotated: later writes join in (joinIvar)
@@ -493,9 +494,10 @@ func (c *Class) markedContainer() bool {
 	return !c.family && c.copiesContainer() && c.File != nil && !c.File.isPrelude() && (len(c.TypeParams) > 0 || len(c.Subclasses) > 0)
 }
 
-// holdsString is a program's direct subclass of String, whose object, not the String it holds, is frozen and copied (emitStrState).
+// holdsString is a program's subclass of String, direct or in a family of them, whose object, not the String it holds, is frozen and copied (emitStrState).
 func (c *Class) holdsString() bool {
-	return !c.family && c.Super != nil && c.Super.RubyName == "String" && heldAs(c, c.Super)
+	top := c.embedder()
+	return top.Super != nil && top.Super.RubyName == "String" && heldAs(top, top.Super)
 }
 
 // objects is Object's own method of that name.

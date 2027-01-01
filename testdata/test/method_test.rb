@@ -453,6 +453,39 @@ end
 
 module MethodTests
   # decision 364: a block to a method that never yields is ignored; a reassigned &block keeps yield on the block; a
+  # `:name.to_proc` kept in a variable, a Hash or an Array (decision 305)
+  class MethodSymbolProcTest < Minitest::Test
+    TABLE = { up: :upcase.to_proc, down: :downcase.to_proc }.freeze
+
+    def apply(x, fn) = fn.call(x)
+
+    def test_call
+      up = :upcase.to_proc
+      assert_equal %w[A B C], [up.call("a"), up.("b"), up["c"]]
+      assert_equal ["A", "B"], ["a", "b"].map(&up)
+      assert_equal 6, [1, 2, 3].inject(&:+.to_proc)
+      assert_equal 3, :+.to_proc.call(1, 2)
+      assert_equal %w[X y], [TABLE[:up].call("x"), TABLE.fetch(:down).call("Y")]
+      assert_equal ["Z", "3"], [apply("z", :upcase.to_proc), apply(3, :to_s.to_proc)]
+      assert_equal "Q", (:strip.to_proc >> :upcase.to_proc).call(" q ")
+      assert_equal "HI!", [:strip.to_proc, :upcase.to_proc, ->(s) { "#{s}!" }].reduce(" hi ") { |acc, fn| fn.call(acc) }
+    end
+
+    def test_what_it_is
+      up = :upcase.to_proc
+      assert_equal [-2, true, [[:req], [:rest]]], [up.arity, up.lambda?, up.parameters]
+      assert up == :upcase.to_proc
+      assert :upcase.to_proc == :upcase.to_proc
+      refute up == :downcase.to_proc
+    end
+
+    def test_errors
+      up = :upcase.to_proc
+      assert_equal "no receiver given", assert_raises(ArgumentError) { up.call }.message
+      assert_raises(NoMethodError) { up.call(1) }
+    end
+  end
+
   # proc literal for an untyped (*untyped) Proc takes any count; Proc literals answer lambda?/arity/parameters
   class NoYield
     def plain(x) = x + 1
@@ -1447,6 +1480,36 @@ module MethodTests
       assert_equal 5, Outside.new.q
     end
   end
+  class SplatIntoRestTest < Minitest::Test
+    #: (*untyped) -> Array[untyped]
+    def all(*xs) = xs
+
+    #: (*Integer) -> Integer
+    def total(*ns) = ns.sum
+
+    #: (untyped) -> untyped
+    def u(v) = v
+
+    def test_range
+      assert_equal [1, 2, 3], all(*(1..3))
+      assert_equal 6, total(*(1..3))
+      assert_equal 16, total(4, *(1..3), 6)
+      assert_equal [], all(*(3..1))
+      assert_equal %w[a b], all(*("a".."b"))
+      assert_raises(RangeError) { all(*(1..)) }
+    end
+
+    def test_others
+      assert_equal 5, total(*5)
+      assert_equal [["a", 1]], all(*{ "a" => 1 })
+      assert_equal [], all(*nil)
+      assert_equal ["s"], all(*"s")
+      assert_equal [1, 2], all(*u(1..2))
+      assert_equal [1, 2], [*u(1..2)]
+      assert_equal [1, 2], all(*[1, 2].each)
+    end
+  end
+
 end
 
 class MethodTestsOutside; end

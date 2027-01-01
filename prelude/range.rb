@@ -294,6 +294,16 @@ class Range < Object
   #: () -> Integer
   def length = size
 
+  # sum(nil) of Integers: MRI adds nil to n(n+1)/2, not to each of them, so its error is Integer's.
+  #: [N] (N) -> N
+  def __sum_1(start)
+    b = self.begin
+    e = self.end
+    raise TypeError, "can't convert nil into Float" if start.nil? && b.is_a?(Integer) && e.is_a?(Integer) && !none? { true }
+
+    super
+  end
+
   #: () -> Integer
   def sum = %x{
     b, e, open, ok := rbRangeInts(self)

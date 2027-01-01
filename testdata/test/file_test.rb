@@ -323,4 +323,17 @@ module FileTests
       end
     end
   end
+
+  class TempfileOpenTest < Minitest::Test
+    def test_open_answers_the_reopened_file
+      t = Tempfile.new("rugaroo")
+      t.print("a\nb\n")
+      t.close
+      f = t.open
+      assert_equal File, f.class
+      assert_equal ["a\n", "b\n"], [f.gets, t.gets]
+      assert_equal "a\nb\n", t.open.read
+      t.close!
+    end
+  end
 end

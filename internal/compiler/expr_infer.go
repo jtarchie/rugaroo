@@ -633,7 +633,102 @@ func (f *fctx) noteIndexWrite(recv parser.Node, args *parser.ArgumentsNode, valu
 	f.strKeyEvidence(elems[0])
 	if value != nil {
 		f.noteElem(open, &elems[1], value)
+		if vs := elems[1]; len(vs) > 0 {
+			f.overDefault(recv, vs[len(vs)-1])
+		}
 	}
+}
+
+// fullHashLit reports `h = { b: 1 }`, whose values `h[:b] += 1.5` widens (overDefault): exp, if nil, is the type they made.
+func (f *fctx) fullHashLit(n *parser.LocalVariableWriteNode, exp *Type) bool {
+	h, ok := n.Value.(*parser.HashNode)
+	if !ok || len(h.Elements) == 0 || f.lenient() {
+		return false
+	}
+	if *exp == nil {
+		*exp = f.refined[f.localKey(n.Name)]
+	}
+	return true
+}
+
+// noteHashLit marks the local a fullHashLit was assigned to.
+func (f *fctx) noteHashLit(name string, full bool) {
+	if info := f.localInfo(name); full && f.pass == 1 && info != nil {
+		info.hashLit = true
+	}
+}
+
+// overDefault notes that the `Hash.new(default)` or Hash literal recv reads is given a value of type t, of another class than the
+// default's (`h = Hash.new(0); h[:a] += 1.5`): its values are of either (decision 344). False for any other store. The
+// run that notes it stores the value untyped, so that it goes on to the other stores.
+func (f *fctx) overDefault(recv parser.Node, t Type) bool {
+	hc, over := f.openDefault(recv)
+	if over == nil || !overValues(hc, t) {
+		return false
+	}
+	v := hc.Args[1]
+	if *over != nil {
+		v = *over
+	}
+	u := joinUnion(v, t)
+	if !isUnion(u) {
+		return false
+	}
+	*over = u
+	return true
+}
+
+// boxOverDefault is n, `h[k] = v` or `h.store(k, v)`, with v untyped where overDefault notes it.
+func (f *fctx) boxOverDefault(n *parser.CallNode) *parser.CallNode {
+	args := callArgs(n)
+	if n.Name != "[]=" && n.Name != "store" || n.Block != nil || len(args) != 2 || slices.ContainsFunc(args, isSplat) {
+		return n
+	}
+	if _, over := f.openDefault(n.Receiver); over == nil || !f.overDefault(n.Receiver, f.probeType(args[1], nil)) {
+		return n
+	}
+	c, a := *n, *n.Arguments
+	a.Arguments = []parser.Node{args[0], &boxedNode{args[1]}}
+	c.Arguments = &a
+	return &c
+}
+
+// openDefault is the type of the user local or ivar recv reads, a Hash.new(default) or Hash literal whose values are typed, and where
+// overDefault notes what else they are; nil for any other.
+func (f *fctx) openDefault(recv parser.Node) (TClass, *Type) {
+	var t Type
+	var over *Type
+	switch r := recv.(type) {
+	case *parser.LocalVariableReadNode:
+		if info := f.localInfo(r.Name); f.pass == 1 && info != nil && (info.open || info.hashLit) && !info.seeded {
+			t, over = info.typ, &info.over
+		}
+	case *parser.InstanceVariableReadNode:
+		if f.discover && f.owner != nil {
+			if iv := f.c.findIvar(f.owner, r.Name); iv != nil && iv.open {
+				t, over = iv.Type, &iv.over
+			}
+		}
+	}
+	hc, ok := stripOpt(t).(TClass)
+	if !ok || hc.C.RubyName != "Hash" || len(hc.Args) != 2 || holdsAny(hc.Args[1]) || f.lenient() {
+		return TClass{}, nil
+	}
+	return hc, over
+}
+
+// withValues is Hash type t with values of type v.
+func withValues(t, v Type) Type {
+	switch t := t.(type) {
+	case TOpt:
+		return optOf(withValues(t.Elem, v))
+	case TClass:
+		if len(t.Args) == 2 {
+			return TClass{C: t.C, Args: []Type{t.Args[0], v}}
+		}
+	case TAny, TFunc, TNil, TStrBuf, TTuple, TUnion, TVar, TVoid:
+	}
+	return t
 }
 
 // localStored reports that the scope stores into the local Hash name.

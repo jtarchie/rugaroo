@@ -356,6 +356,34 @@ func rbEachRepeated[E comparable](all []E, k int, combo bool, yield func(*Array[
 	}
 }
 
+// rbEachProduct yields one element of each list as a fresh Array, the last list's turning fastest, until yield is false.
+func rbEachProduct[E comparable](lists [][]E, yield func(*Array[E]) bool) {
+	for _, l := range lists {
+		if len(l) == 0 {
+			return
+		}
+	}
+	idx := make([]int, len(lists))
+	for {
+		c := make([]E, len(lists))
+		for i, j := range idx {
+			c[i] = lists[i][j]
+		}
+		if !yield(&Array[E]{s: c}) {
+			return
+		}
+		i := len(lists) - 1
+		for i >= 0 && idx[i] == len(lists[i])-1 {
+			idx[i] = 0
+			i--
+		}
+		if i < 0 {
+			return
+		}
+		idx[i]++
+	}
+}
+
 // rbMidSplat is `a, *mid, z = arr`'s mid: what the lead and trail targets leave, possibly empty.
 func rbMidSplat[E comparable](a *Array[E], lead, trail int) *Array[E] {
 	if a == nil || lead >= len(a.s) { // nil's `*mid` is [], as MRI's
@@ -513,6 +541,13 @@ func rbZip2As[E, U, V, A, B comparable](a *Array[Tuple3[E, *U, *V]], openU func(
 		out[i] = Tuple3[E, A, B]{t.F0, openU(t.F1), openV(t.F2)}
 	}
 	return &Array[Tuple3[E, A, B]]{s: out}
+}
+
+// rbZip2AsSeq is rbZip2As for zip's block form.
+func rbZip2AsSeq[E, U, V, A, B comparable](seq func(func(Tuple3[E, *U, *V]) bool), openU func(*U) A, openV func(*V) B) func(func(Tuple3[E, A, B]) bool) {
+	return func(yield func(Tuple3[E, A, B]) bool) {
+		seq(func(t Tuple3[E, *U, *V]) bool { return yield(Tuple3[E, A, B]{t.F0, openU(t.F1), openV(t.F2)}) })
+	}
 }
 
 func rbSame[T any](x T) T { return x }

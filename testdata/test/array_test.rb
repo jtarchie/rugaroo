@@ -4277,6 +4277,48 @@ module ArrayTests
   end
   PairStruct = Struct.new(:v)
 
+  # A mixed Array given to a method, or kept by an object, is looped over there (decision 656).
+  class PairLoopedElsewhereTest < Minitest::Test
+    class Table
+      def initialize(rows) = @rows = rows
+
+      def show
+        out = []
+        @rows.each_with_index { |r, i| out << [i, r] }
+        @rows.reverse_each { |r| out << r }
+        @rows.each_slice(2) { |r| out << r }
+        out
+      end
+    end
+
+    def sizes(rows)
+      out = []
+      rows.each { |r| out << r.size }
+      out
+    end
+
+    def each_of(rows) = rows.each { |r| r.to_s }
+    def names(rows) = rows.each_with_object([]) { |r, acc| acc << r.to_s }
+
+    def test_parameter
+      assert_equal [0, 1], sizes([[], [1]])
+      assert_equal [0, 2, 1], sizes([[], [1, "a"], ["b"]])
+      assert_equal ["1", "z"], names([1, "z"])
+    end
+
+    def test_same_array
+      x = [1, "a"]
+      y = each_of(x)
+      assert y.equal?(x)
+      y << 3
+      assert_equal [1, "a", 3], x
+    end
+
+    def test_ivar
+      assert_equal "[[0, 1], [1, \"a\"], [2, :b], :b, \"a\", 1, [1, \"a\"], [:b]]", Table.new([1, "a", :b]).show.inspect
+    end
+  end
+
   # What a method does to the mixed Array it is given is done to the caller's Array (decision 656).
   class PairChangedElsewhereTest < Minitest::Test
     def set(r) = (r[1] = [])
@@ -4448,6 +4490,102 @@ module ArrayTests
     def test_each_edits_the_strings_it_gets
       assert_equal "AbCd", "ab_cd".split("_").each(&:capitalize!).join
       assert_equal "AB", "a_b".split("_").each { |s| s.upcase! }.join
+    end
+  end
+
+  class ManyListsTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(v) = v
+
+    def test_zip_with_any_number_of_lists
+      xs = [1, 2, 3]
+      assert_equal [[1, 4, "a"], [2, 5, nil], [3, nil, nil]], xs.zip([4, 5], ["a"])
+      assert_equal [[1, 4, "a", :x], [2, 5, nil, nil], [3, nil, nil, nil]], xs.zip([4, 5], ["a"], [:x, :y, :z, :w].first(1))
+      assert_equal [[1], [2], [3]], xs.zip
+      assert_equal [[1, 1, 1, 1], [2, 2, 2, 2], [3, 3, 3, 3]], xs.zip(xs, xs, xs)
+      assert_equal [], [].zip([1], [2], [3])
+      assert_equal [[1, 3, 5], [2, 4, 6]], [1, 2].zip(*[[3, 4], [5, 6]])
+      assert_equal [[1], [2]], [1, 2].zip(*[])
+      assert_equal [[nil, 1, nil], [1, nil, 2]], [nil, 1].zip([1, nil], [nil, 2])
+    end
+
+    def test_zip_rows_are_new_arrays
+      rows = [1, 2].zip([3, 4], [5, 6], [7, 8])
+      rows[0] << 9
+      assert_equal [[1, 3, 5, 7, 9], [2, 4, 6, 8]], rows
+    end
+
+    def test_zip_with_a_block
+      seen = [] #: Array[untyped]
+      [1, 2].zip([3, 4], ["a"]) { |x, y, z| seen << [x, y, z] }
+      [1].zip([2], [3], [4]) { |row| seen << row }
+      [1].zip { |row| seen << row }
+      assert_equal [[1, 3, "a"], [2, 4, nil], [1, 2, 3, 4], [1]], seen
+      r = [1].zip([2], [3]) { |x, _y, _z| seen << x }
+      assert_nil r
+      r1 = [1].zip([2]) { |x, _y| seen << x }
+      assert_nil r1
+    end
+
+    def test_zip_untyped
+      assert_equal [[1, 3, 4], [2, nil, nil]], u([1, 2]).zip([3], [4])
+      assert_equal [[1, 3, "a"]], [1].zip(u([3]), u(["a"]))
+      errors = [
+        begin; [1].zip([2], u(5)); rescue TypeError => e; e.class; end,
+        begin; [1].zip([2], [3], u(5)); rescue TypeError => e; e.class; end
+      ] # Ruby words it "must respond to :each"
+      assert_equal [TypeError, TypeError], errors
+    end
+
+    def test_product_with_any_number_of_lists
+      assert_equal [[1, 3, "a"], [1, 3, "b"], [2, 3, "a"], [2, 3, "b"]], [1, 2].product([3], %w[a b])
+      assert_equal [[1, 3, "a", :x], [2, 3, "a", :x]], [1, 2].product([3], ["a"], [:x])
+      assert_equal [[1, 2, 3, 4, 5]], [1].product([2], [3], [4], [5])
+      assert_equal [[1], [2]], [1, 2].product
+      assert_equal [], [1, 2].product([3], [])
+      assert_equal [], [1, 2].product([3], [4], [], [5])
+      assert_equal 16, [0, 1].product(*Array.new(3) { [0, 1] }).size
+      assert_equal [0, 1, 1, 2, 1, 2, 2, 3], [0, 1].product([0, 1], [0, 1]).map(&:sum)
+      assert_equal [[1, 3, 5]], u([1]).product([3], [5])
+      error = begin; [1].product([2], u(5)); rescue TypeError => e; e.class; end
+      assert_equal TypeError, error
+    end
+
+    def test_product_with_a_block_answers_the_receiver
+      xs = [1, 2]
+      seen = [] #: Array[untyped]
+      assert_same xs, xs.product([3], ["a"]) { |x, y, z| seen << [x, y, z] }
+      assert_same xs, xs.product([3], ["a"], [nil]) { |row| seen << row }
+      assert_same xs, xs.product { |row| seen << row }
+      assert_equal [[1, 3, "a"], [2, 3, "a"], [1, 3, "a", nil], [2, 3, "a", nil], [1], [2]], seen
+    end
+
+    def test_concat_with_any_number_of_lists
+      xs = [1]
+      assert_same xs, xs.concat([2], [3, 4])
+      assert_same xs, xs.concat
+      assert_equal [1, 2, 3, 4], xs
+      assert_equal [1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4], xs.concat(xs, xs)
+      assert_equal [1, 2, 3], [1].concat(*[[2], [3]])
+      assert_equal [1, 2, 3], [1].concat(u([2]), u([3]))
+      y = u([1])
+      assert_same y, y.concat([2], [3])
+      assert_equal [1, 2, 3], y.concat
+    end
+
+    def test_concat_frozen
+      xs = [1].freeze
+      assert_raises(FrozenError) { xs.concat([2], [3]) }
+      assert_raises(FrozenError) { xs.concat }
+      assert_equal [1], xs
+    end
+
+    def test_cycle_float_count
+      assert_equal [1, 2, 1, 2], [1, 2].cycle(2.5).to_a
+      assert_equal [1, 2, 1, 2], u([1, 2]).cycle(2.5).to_a
+      assert_equal [], [1, 2].cycle(0.9).to_a
+      assert_equal [], [1, 2].cycle(-1.5).to_a
+      assert_nil [1].cycle(2.5) { |x| x }
     end
   end
 end

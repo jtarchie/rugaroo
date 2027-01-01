@@ -869,6 +869,7 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 	if tv, ok := sig.Ret.(TVar); ok && ret != nil && isNil(ret) {
 		nilAcc, ret = tv.Name, nil
 	}
+	var writtenAcc Type // what the block assigns its first parameter, so far: the first pass types a read of it as it came in
 	blockType := func() Type {
 		var types []Type
 		var lits []bool
@@ -884,6 +885,11 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 				}
 				f.redoLabel(body)
 				f.withNextTail(tail{kind: tailReturn, types: &types, lits: &lits}, gen)
+				if own := names.locals(); f.pass < 2 && len(own) > 0 && own[0] == names[0].Name {
+					if info := f.localInfo(own[0]); info != nil {
+						writtenAcc = info.typ
+					}
+				}
 			})
 			f.popLoop()
 			f.closures--
@@ -896,14 +902,20 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 			params = substAll(sig.Params, env) // the accumulator param is that type too
 		}
 		ret = subst(sig.Ret, env)
-	} else if tv, ok := sig.Ret.(TVar); ok && numberFold(n, ret) {
-		for range 3 { // Integer, Float, both: `floats.reduce(0) { |acc, x| acc + x }`: the accumulator is the 0 or a Float
-			wide := foldType(ret, blockType())
-			if typeEq(wide, ret) {
-				break
+	} else if c, call := n.(*parser.CallNode); call && numberFold(c, ret) {
+		if tv, ok := sig.Ret.(TVar); ok {
+			bind := func(acc Type) {
+				env[tv.Name], ret = acc, acc
+				params = substAll(sig.Params, env)
 			}
-			env[tv.Name], ret = wide, wide
-			params = substAll(sig.Params, env)
+			bind(f.foldReturn(ret, func(acc Type) Type {
+				bind(acc)
+				got := blockType()
+				if got != nil && isReal(got) {
+					got = foldType(got, writtenAcc)
+				}
+				return got
+			}))
 		}
 	}
 	b := &stmtList{}
@@ -1380,11 +1392,21 @@ func (f *fctx) resolveIter(n *parser.CallNode, recvT Type) *entry {
 			return z
 		}
 	}
+	if c, ok := recvT.(TClass); ok && e != nil && e.M.Iterator && e.M.File.isPrelude() && !e.M.hasKeywords() && len(callArgs(n)) > len(e.M.Params) && !slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Rest }) {
+		if z := c.C.lookup("__" + overloadBase(n.Name) + "_" + strconv.Itoa(len(callArgs(n)))); z != nil && z.M.Iterator { // `"a".upto("e", true) { }`
+			return z
+		}
+	}
 	if e == nil && n.Receiver == nil && f.owner != nil && f.owner.IsModule && f.lenient() {
 		e = f.c.classes["Object"].lookup(n.Name)
 	}
 	if e != nil && e.M.Block == nil {
 		if b := f.resolve(recvT, "__"+overloadBase(n.Name)+"_block"); b != nil && b.M.Iterator { // `xs.zip(ys) { }` (decision 389)
+			if c, ok := recvT.(TClass); ok {
+				if r := manyTwin(e.M, c.C, callArgs(n), true); r != nil { // `xs.zip(ys, zs) { }`
+					return r
+				}
+			}
 			return b
 		}
 	}
@@ -1653,6 +1675,12 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 	yields := substAll(m.Block.Params, env)
 	call := f.callX(e, recv, codes, env)
 	zipOpen := ""
+	if m.Name == "__zip_2_block" { // zip's [E, U?, V?]
+		p := m.Block.Params[0].(TTuple) //nolint:forcetypeassert // the prelude's signature
+		if u, v := zipOpener(p.Elems[1], env), zipOpener(p.Elems[2], env); u != "rbSame" || v != "rbSame" {
+			call = callOf(id("rbZip2AsSeq"), call, id(u), id(v))
+		}
+	}
 	if len(m.Block.Params) == 1 { // zip's `{ ([E, U?]) -> void }`: generic Go yields Tuple2[E, *U] (decision 396)
 		if p, ok := m.Block.Params[0].(TTuple); ok && len(p.Elems) == 2 && !isOpt(p.Elems[0]) {
 			switch zipOpener(p.Elems[1], env) {
@@ -1887,20 +1915,6 @@ func (f *fctx) blockParam(name string, typ Type) *local {
 	}
 	f.declBin = false
 	return v
-}
-
-// numberFold reports a fold from a number: `xs.inject(0) { |acc, x| ... }`, its accumulator typed acc.
-func numberFold(n parser.Node, acc Type) bool {
-	c, ok := n.(*parser.CallNode)
-	return ok && (c.Name == "inject" || c.Name == "reduce") && len(callArgs(c)) == 1 && isNumber(acc)
-}
-
-// foldType is the accumulator type acc joined with got, what the block answers for it, where both are numbers.
-func foldType(acc, got Type) Type {
-	if got == nil || isOpt(got) || !isNumber(got) {
-		return acc
-	}
-	return joinUnion(acc, got)
 }
 
 // bindBlockRet binds sig's return variables from got, the probed block's type; true when a nil-bound accumulator

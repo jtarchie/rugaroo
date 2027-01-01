@@ -53,12 +53,6 @@ h.each { |k, _v, _z| puts k }
 # error: main.rb:3: block takes 3 params but the tuple has 2 elements
 h = { "a" => 1 } #: Hash[String, Integer]
 h.each_pair { |k, _v, _z| puts k }
--- splat_hash_arg.rb --
-# error: main.rb:5: splat of non-array Hash[String, Integer]
-#: (*untyped) -> Integer
-def n(*a) = a.size
-h = { "a" => 1 } #: Hash[String, Integer]
-puts n(*h)
 -- break_in_select_block.rb --
 # error: main.rb:3: break inside a non-iterator block is not supported
 h = { "a" => 1 } #: Hash[String, Integer]

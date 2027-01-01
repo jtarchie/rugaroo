@@ -260,6 +260,21 @@ class Array < Object
     __idx_2(s[0], s[1])
   end
 
+  # `xs[i]` and `xs.slice!(i)` of an i only the run knows the class of, where the answer may be untyped: an element, or
+  # an Array of them for a Range (decision 642).
+  #: (untyped) -> untyped
+  def __index_any(i)
+    return self[i] if i.is_a?(Integer)
+
+    __index_range?(i) ? __idx_range(__index_range(i)) : self[__index_int(i)]
+  end
+
+  #: (untyped) -> untyped
+  def __slice_any!(i)
+    __check_frozen
+    __index_range?(i) ? __slice_bang_range(__index_range(i)) : slice!(__index_int(i))
+  end
+
   #: (Integer, Integer) -> Array[E]?
   def __idx_2(start, count) = %x{
     n := Integer(len(self.s))
@@ -456,6 +471,18 @@ class Array < Object
     return self
   }
 
+  # Every argument is read before the first is appended, so self among them is taken once as it was, as MRI's.
+  #: (*Array[E]) -> self
+  def __concat_many(*others) = %x{
+    self.rbCheckFrozen()
+    var add []E
+    for _, o := range rest_ {
+      add = append(add, o.s...)
+    }
+    self.s = append(self.s, add...)
+    return self
+  }
+
   #: (Array[E]) -> Array[E]
   def +(other) = %x{
     out := &Array[E]{s: make([]E, 0, len(self.s)+len(other.s))}
@@ -567,6 +594,52 @@ class Array < Object
     out
   end
 
+  #: () -> Array[Array[E]]
+  def __product_0 = map { |x| [x] }
+
+  #: [U, V] (Array[U], Array[V]) -> Array[[E, U, V]]
+  def __product_2(b, c)
+    out = [] #: Array[[E, U, V]]
+    each { |x| b.each { |y| c.each { |z| out << [x, y, z] } } }
+    out
+  end
+
+  #: [U, V, W] (Array[U], Array[V], Array[W]) -> Array[[E, U, V, W]]
+  def __product_3(b, c, d)
+    out = [] #: Array[[E, U, V, W]]
+    each { |w| b.each { |x| c.each { |y| d.each { |z| out << [w, x, y, z] } } } }
+    out
+  end
+
+  # Any number of lists of any classes: untyped rows (decision 389).
+  #: (*Array[untyped]) -> Array[Array[untyped]]
+  def __product_many(*lists)
+    out = [] #: Array[Array[untyped]]
+    __untyped_copy.__product_rows(lists) { |row| out << row }
+    out
+  end
+
+  #: () -> Array[untyped]
+  def __untyped_copy = %x{
+    out := make([]any, len(self.s))
+    for i, x := range self.s {
+      out[i] = any(x)
+    }
+    return &Array[any]{s: out}
+  }
+
+  # Each row a fresh Array, the last list's elements turning fastest; the lists are copies.
+  #: (Array[Array[E]]) { (Array[E]) -> void } -> void
+  def __product_rows(lists) = %x{
+    return func(yield func(*Array[E]) bool) {
+      all := [][]E{self.s}
+      for _, l := range lists.s {
+        all = append(all, l.s)
+      }
+      rbEachProduct(all, yield)
+    }
+  }
+
   # Without a block, an Enumerator that builds each Array as it is asked for, its size counted (decision 637).
   #: (Integer) -> Enumerator[Array[E]]
   def combination(k) = %x{
@@ -641,6 +714,27 @@ class Array < Object
     xs = dup
     ys = other.dup
     xs.each { |x| ys.each { |y| yield [x, y] } }
+    self
+  end
+
+  #: () { (Array[E]) -> void } -> self
+  def __product_0_block
+    dup.each { |x| yield [x] }
+    self
+  end
+
+  #: [U, V] (Array[U], Array[V]) { ([E, U, V]) -> void } -> self
+  def __product_2_block(b, c)
+    xs = dup
+    ys = b.dup
+    zs = c.dup
+    xs.each { |x| ys.each { |y| zs.each { |z| yield [x, y, z] } } }
+    self
+  end
+
+  #: (*Array[untyped]) { (Array[untyped]) -> void } -> self
+  def __product_many_block(*lists)
+    __untyped_copy.__product_rows(lists.map(&:dup)) { |row| yield row }
     self
   end
 

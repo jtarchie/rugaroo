@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -259,7 +260,7 @@ func (f *fctx) unifySplat(m *Method, p Param, env map[string]Type, elem Type) {
 // truncFloat is a Float argument where a core method takes an Integer: MRI's NUM2LONG truncates it (decision 181). A
 // param typed by the receiver's element (`[]=`'s E of an Array[Integer]) stores the Float, as MRI does (decision 414).
 func (f *fctx) truncFloat(m *Method, p Param, _ map[string]Type, a expr) expr {
-	if truncatesFloats(m) && isClass(a.typ, "Float") && isClass(p.Type, "Integer") {
+	if truncatesFloats(m) && isClass(a.typ, "Float") && p.Type != nil && isClass(stripOpt(p.Type), "Integer") {
 		return expr{x: goCall("rbNum2Long", "", xOf(a)), typ: f.cls("Integer")}
 	}
 	if el := rangeElem(a.typ); el != nil && !isClass(el, "Integer") && takesIndexRange(m, p.Type) {
@@ -843,8 +844,9 @@ func (f *fctx) genRestArgs(n parser.Node, m *Method, p Param, env map[string]Typ
 			if sp, ok := an.(*parser.SplatNode); ok {
 				a = f.lenientSplat(f.genExpr(sp.Expression, nil))
 				ac, ok := a.typ.(TClass)
-				if !ok || ac.C.Name != "Array" {
-					f.errorf(an, "splat of non-array %s", a.typ)
+				if !ok || ac.C.Name != "Array" { // `f(*(1..3))`: what its to_a answers
+					a = f.splatToArray(an, sp, a)
+					ac = a.typ.(TClass) //nolint:forcetypeassert // splatToArray answers an Array
 				}
 				unify(p.Type, ac.Args[0], env)
 				if splats == nil {
@@ -943,7 +945,7 @@ func (f *fctx) overload0(e *entry, recvT Type, args []parser.Node) *entry {
 		if r := f.classBlockOverload(m, owner, name, args); r != nil {
 			return r // `xs.sum(0.0) { |x| x }`
 		}
-		r := blockOverload(owner, name, len(args))
+		r := cmp.Or(manyTwin(m, owner, args, true), blockOverload(owner, name, len(args)))
 		if ba, ok := f.curBlock.(*parser.BlockArgumentNode); ok && r != nil && f.isBlockParam(ba.Expression) && f.m != nil && f.m.Block != nil && (f.m.Block.Optional || f.m.Block.Untyped) {
 			f.fwdOverload = true // the method's own block may be absent: genFwdSplit takes the blockless form then (decision 556)
 		}
@@ -963,11 +965,36 @@ func (f *fctx) overload0(e *entry, recvT Type, args []parser.Node) *entry {
 	if r := f.classOverload(m, owner, recvT, name, args); r != nil {
 		return r
 	}
+	if r := manyTwin(m, owner, args, false); r != nil {
+		return r
+	}
 	rest := slices.ContainsFunc(m.Params, func(p Param) bool { return p.Rest })
 	if len(args) >= requiredArgs(m) && (rest || len(args) <= len(m.Params)) {
 		return nil
 	}
 	return owner.lookup(name + strconv.Itoa(len(args)))
+}
+
+// manyTwin is the twin for an argument count a core method with a `__<name>_many` (`__<name>_many_block` with a block)
+// does not take: `__<name>_<count>`, else the many one, which a splat takes too, its length being known only at run time.
+func manyTwin(m *Method, owner *Class, args []parser.Node, block bool) *entry {
+	name, suffix := "__"+overloadBase(m.Name)+"_", ""
+	if block {
+		suffix = "_block"
+	}
+	r := owner.lookup(name + "many" + suffix)
+	switch {
+	case r == nil || m.File == nil || !m.File.isPrelude():
+		return nil
+	case slices.ContainsFunc(args, isSplat):
+		return r
+	case len(args) == len(m.Params):
+		return nil
+	}
+	if n := owner.lookup(name + strconv.Itoa(len(args)) + suffix); n != nil {
+		return n
+	}
+	return r
 }
 
 // pairBlockLiteral reports a literal block of arity 2, which Set#divide asks about pairs of its elements.
@@ -1493,6 +1520,10 @@ func (f *fctx) restArgs(n parser.Node, args []parser.Node, params []Type) []ast.
 		if sp, ok := a.(*parser.SplatNode); ok {
 			e := f.genExpr(sp.Expression, nil)
 			t, isArr := e.typ.(TClass)
+			if !isAny(e.typ) && (!isArr || t.C.RubyName != "Array") { // `yield(*(1..3))`: what its to_a answers
+				e = f.splatToArray(sp, sp, e)
+				t, isArr = e.typ.(TClass)
+			}
 			switch {
 			case isArr && t.C.RubyName == "Array" && typeEq(t.Args[0], elem):
 				acc = spreadCall(leaf("append"), acc, selX(e.x, "s"))
