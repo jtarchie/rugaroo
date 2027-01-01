@@ -867,6 +867,23 @@ module HashTests
       assert_equal "z", made.default
     end
 
+    # a default that is nil only when the program runs is no default, not "" or 0
+    def test_a_default_that_is_nil_at_run_time
+      made = ["s", nil].map { |d| Hash.new(d) }
+      assert_equal ["s", nil], (made.map { |h| h[1] })
+      assert_equal ["s", nil], made.map(&:default)
+      n = made.empty? ? 3 : nil
+      h = Hash.new(n)
+      h[:a] = 1
+      assert_equal [1, nil], [h[:a], h[:zz]]
+      assert_equal [1, nil], h.values_at(:a, :zz)
+      h.default = 4
+      assert_equal 4, h[:zz]
+      h.default = n
+      assert_nil h[:zz]
+      assert_nil h.default
+    end
+
     # symbol keys print as labels only when MRI's would
     def test_symbol_keys_print_as_labels
       emo = { :"😀" => 2, :"a😀" => 3, :"😀?" => 23, :"٣" => 25 } #: Hash[Symbol, Integer]

@@ -37,3 +37,15 @@ puts [s.force_encoding("ISO-8859-1")].size
 # warning: Shift_JIS) is followed in this expression alone: what else names the String reads its bytes as UTF-8
 s = "a".dup
 puts [s.force_encoding(Encoding::Shift_JIS)].size
+-- warned_in_a_required_file.rb --
+# load_path: testdata/multi/encoding
+# warning: enc_long.rb:11: `enc_s` holds a String in ISO-8859-1 at times
+require "enc_long"
+class EncA
+  def initialize = @zz = "a"
+  def a = @zz
+end
+class EncB < EncA
+  def b = @zz = "b"
+end
+puts EncB.new.b

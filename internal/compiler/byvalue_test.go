@@ -32,3 +32,17 @@ func TestValueClasses(t *testing.T) {
 		})
 	}
 }
+
+// A Struct's setter takes its member's type: what the class's generated []= and keyword initialize store is cast to
+// it, so neither makes it untyped (decision 549).
+func TestStructSetterType(t *testing.T) {
+	t.Parallel()
+	const src = "T = Struct.new(:a, :b)\nt = T.new(1, 2)\nt.b = (t.b ^ 3) + 1\np t.b\n"
+	out, _, err := CompileWithWarnings(context.Background(), os.DirFS("../.."), "main.rb", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "func T_BSet(self *T, __v Integer) Integer {"; !strings.Contains(string(out), want) {
+		t.Fatalf("want %q in the generated Go", want)
+	}
+}

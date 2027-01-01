@@ -516,9 +516,21 @@ func (f *fctx) splatParam(n parser.Node, m *Method, p Param, env map[string]Type
 	if p.Type == nil { // m's types are not inferred yet: the trial compile learns what it can
 		return got
 	}
+	t := closed(p.Type, env)
+	if t == nil { // an untyped or empty splat binds no variable, and nothing else can: `super(*args)` into Hash.new's V?
+		bindUntyped(m, env, p.Type)
+		t = subst(p.Type, env)
+		got = f.coerceArg(n, expr{x: goCall("rbSplatElem", "", tmp, intLit(strconv.Itoa(j))), typ: elem}, p, env)
+	}
 	def := f.coerceArg(n, f.defaultExpr(m, p, env), p, env)
+	goT := f.c.goType(t)
+	if boxedLeafOpt(p.Type, env) != nil { // as coerceArg boxes it: a generic V? is Go *V
+		goT = "*" + goT
+	} else if boxedValOpt(p.Type, env) {
+		goT = "*" + f.c.goType(stripOpt(t))
+	}
 	given := ifThen(nil, binX(goCall("len", "", selX(tmp, "s")), token.GTR, intLit(strconv.Itoa(j))), retX(got))
-	return callOf(blockLit("() "+f.c.goType(closed(p.Type, env)), given, retX(def)))
+	return callOf(blockLit("() "+goT, given, retX(def)))
 }
 
 // kwArgs is a call's `name: value` arguments, matched to keyword parameters by name.

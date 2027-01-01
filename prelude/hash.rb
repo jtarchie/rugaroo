@@ -19,9 +19,8 @@ class Hash < Object
   #: [K, V] (?V?) -> Hash[K, V]
   def self.new(d = nil) = %x{
     h := NewHash[K, V]()
-    h.hasDef = true
     if d != nil {
-      h.defVal = *d
+      h.hasDef, h.defVal = true, *d
     }
     return h
   }
@@ -147,12 +146,10 @@ class Hash < Object
     %x{
     self.rbCheckFrozen()
     self.defProc = nil
-    self.hasDef = true
+    var zero V
+    self.hasDef, self.defVal = false, zero
     if d != nil {
-      self.defVal = *d
-    } else {
-      var zero V
-      self.defVal = zero
+      self.hasDef, self.defVal = true, *d
     }
     return d}
   end
