@@ -639,6 +639,25 @@ func (f *fctx) noteIndexWrite(recv parser.Node, args *parser.ArgumentsNode, valu
 	}
 }
 
+// fullHashLit reports `h = { b: 1 }`, whose values `h[:b] += 1.5` widens (overDefault): exp, if nil, is the type they made.
+func (f *fctx) fullHashLit(n *parser.LocalVariableWriteNode, exp *Type) bool {
+	h, ok := n.Value.(*parser.HashNode)
+	if !ok || len(h.Elements) == 0 || f.lenient() {
+		return false
+	}
+	if *exp == nil {
+		*exp = f.refined[f.localKey(n.Name)]
+	}
+	return true
+}
+
+// noteHashLit marks the local a fullHashLit was assigned to.
+func (f *fctx) noteHashLit(name string, full bool) {
+	if info := f.localInfo(name); full && f.pass == 1 && info != nil {
+		info.hashLit = true
+	}
+}
+
 // overDefault notes that the `Hash.new(default)` or Hash literal recv reads is given a value of type t, of another class than the
 // default's (`h = Hash.new(0); h[:a] += 1.5`): its values are of either (decision 344). False for any other store. The
 // run that notes it stores the value untyped, so that it goes on to the other stores.

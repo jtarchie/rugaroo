@@ -1709,7 +1709,7 @@ func (f *fctx) indexAny(n parser.Node, m *Method, recv expr, args []parser.Node,
 	if !ok || rc.C != f.c.classes["Array"] || block != nil || len(args) == 0 || f.f == nil || f.f.isPrelude() || f.lenient() || m.File == nil || !m.File.isPrelude() {
 		return expr{}, false
 	}
-	to := ""
+	var to string
 	switch m.Name {
 	case "[]", "slice":
 		to = "__index_any"
@@ -1723,7 +1723,7 @@ func (f *fctx) indexAny(n parser.Node, m *Method, recv expr, args []parser.Node,
 	default:
 		return expr{}, false
 	}
-	if len(args) != 1 || isSplat(args[0]) || n != f.anyValue && n != parser.Node(f.unreadCall) && !isAny(rc.Args[0]) || !isAny(f.ownType(args[0])) || isNilLit(args[0]) {
+	if len(args) != 1 || isSplat(args[0]) || n != f.anyValue && n != f.unreadCall && !isAny(rc.Args[0]) || !isAny(f.ownType(args[0])) || isNilLit(args[0]) {
 		return expr{}, false
 	}
 	return f.callEntry(n, rc.C.lookup(to), recv, args, nil), true

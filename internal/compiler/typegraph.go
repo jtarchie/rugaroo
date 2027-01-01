@@ -1445,13 +1445,7 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	if t, ok := g.safeNav(m, n, recv, args); ok {
 		return t
 	}
-	if !g.c.noFloatWiden && g.userCode(m) {
-		eval := func(a parser.Node) Type { return g.eval(m, a) }
-		if t := mixedFold(n, func(a parser.Node) bool { t := eval(a); return t != nil && isReal(t) }, eval); t != nil { // numbersRecv
-			g.c.noteFloatWiden()
-			recv = TClass{C: g.c.classes["Array"], Args: []Type{t}}
-		}
-	}
+	recv = g.numbersRecv(m, n, recv)
 	g.flowThrow(n, args)
 	if n.Receiver == nil {
 		if d := g.c.topDefs[n.Name]; d != nil && (m.Owner == nil || m.Owner.lookup(n.Name) == nil) { // a top-level def is a private method of every object
@@ -1845,16 +1839,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 				return TAny{}
 			}
 		}
-		if tv, ok := e.M.Block.Ret.(TVar); ok && bt != nil && env[tv.Name] != nil && numberFold(n, env[tv.Name]) { // foldReturn
-			for range foldRounds {
-				wide := foldType(env[tv.Name], bt)
-				if typeEq(wide, env[tv.Name]) {
-					break
-				}
-				env[tv.Name] = wide
-				bt = g.block(m, b, e.M.Block, benv)
-			}
-		}
+		bt = g.foldReturn(n, e.M.Block, bt, env, func() Type { return g.block(m, b, e.M.Block, benv) })
 		if e.M.Block.Ret != nil && bt != nil {
 			unify(e.M.Block.Ret, bt, env)
 		}
@@ -2428,7 +2413,7 @@ func overValues(t, v Type) bool {
 	if !ok || h.C.RubyName != "Hash" || len(h.Args) != 2 || v == nil || isOpt(v) || isNil(v) || isVoid(v) || isUnknown(v) || holdsAny(v) || h.Args[1] == nil || isUnknown(h.Args[1]) || holdsAny(h.Args[1]) {
 		return false
 	}
-	return !fits(v, h.Args[1]) && !(isClass(h.Args[1], "Float") && isClass(v, "Integer")) // the latter is decision 652's
+	return !fits(v, h.Args[1]) && (!isClass(h.Args[1], "Float") || !isClass(v, "Integer")) // an Integer among Floats is decision 652's
 }
 
 // combine is the value of `cur op= v`: the operator's result, or for `||=` and `&&=` either side.

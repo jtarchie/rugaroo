@@ -869,6 +869,7 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 	if tv, ok := sig.Ret.(TVar); ok && ret != nil && isNil(ret) {
 		nilAcc, ret = tv.Name, nil
 	}
+	var writtenAcc Type // what the block assigns its first parameter, so far: the first pass types a read of it as it came in
 	blockType := func() Type {
 		var types []Type
 		var lits []bool
@@ -884,6 +885,11 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 				}
 				f.redoLabel(body)
 				f.withNextTail(tail{kind: tailReturn, types: &types, lits: &lits}, gen)
+				if own := names.locals(); f.pass < 2 && len(own) > 0 && own[0] == names[0].Name {
+					if info := f.localInfo(own[0]); info != nil {
+						writtenAcc = info.typ
+					}
+				}
 			})
 			f.popLoop()
 			f.closures--
@@ -904,7 +910,11 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 			}
 			bind(f.foldReturn(ret, func(acc Type) Type {
 				bind(acc)
-				return blockType()
+				got := blockType()
+				if got != nil && isReal(got) {
+					got = foldType(got, writtenAcc)
+				}
+				return got
 			}))
 		}
 	}

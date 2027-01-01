@@ -8,6 +8,18 @@ import (
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
+// refinedIvar is the type iv's stores give the container it was first assigned, or nil.
+func (c *Compiler) refinedIvar(iv *Ivar) Type {
+	t := refineContainer(iv.Type, iv.open, iv.elems, iv.Owner != nil && c.gemFile(iv.Owner.File))
+	if iv.over == nil {
+		return t
+	}
+	if t == nil {
+		t = iv.Type
+	}
+	return withValues(t, iv.over)
+}
+
 // refineIvars types an ivar first assigned an unannotated `[]`/`{}` by
 // what the class's methods put in it (decision 15), as analyze does for
 // locals. A typing is dropped when a dry-run emission of the classes that
@@ -22,13 +34,7 @@ func (c *Compiler) refineIvars() {
 		for _, cls := range c.classList {
 			for _, name := range slices.Sorted(maps.Keys(cls.Ivars)) {
 				iv := cls.Ivars[name]
-				if t := refineContainer(iv.Type, iv.open, iv.elems, iv.Owner != nil && c.gemFile(iv.Owner.File)); typed[iv] == nil {
-					if iv.over != nil {
-						if t == nil {
-							t = iv.Type
-						}
-						t = withValues(t, iv.over)
-					}
+				if t := c.refinedIvar(iv); typed[iv] == nil {
 					if t == nil {
 						t = c.openIvarType(iv)
 						open[iv] = t

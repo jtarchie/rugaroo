@@ -952,7 +952,8 @@ const foldRounds = 4
 // with a wider one writes another class to its accumulator (`acc += x; acc`).
 func (f *fctx) foldReturn(acc Type, block func(Type) Type) Type {
 	var got Type
-	if err := f.attempt(func() { got = block(acc) }); err != nil {
+	err := f.attempt(func() { got = block(acc) })
+	if err != nil {
 		was := acc
 		for _, k := range []string{"Float", "Rational", "Complex"} {
 			w := joinUnion(was, f.cls(k))
@@ -973,6 +974,38 @@ func (f *fctx) foldReturn(acc Type, block func(Type) Type) Type {
 		acc, got = wide, block(wide)
 	}
 	return acc
+}
+
+// foldReturn is fctx.foldReturn for the graph: bt is what the block answers for the accumulator env has, and block asks
+// it again once env has a wider one.
+func (g *typeGraph) foldReturn(n *parser.CallNode, sig *BlockSig, bt Type, env map[string]Type, block func() Type) Type {
+	tv, ok := sig.Ret.(TVar)
+	if !ok || bt == nil || env[tv.Name] == nil || !numberFold(n, env[tv.Name]) {
+		return bt
+	}
+	for range foldRounds {
+		wide := foldType(env[tv.Name], bt)
+		if typeEq(wide, env[tv.Name]) {
+			break
+		}
+		env[tv.Name] = wide
+		bt = block()
+	}
+	return bt
+}
+
+// numbersRecv is recv, or the Array fctx.numbersRecv builds for a mixedFold.
+func (g *typeGraph) numbersRecv(m *Method, n *parser.CallNode, recv Type) Type {
+	if g.c.noFloatWiden || !g.userCode(m) {
+		return recv
+	}
+	eval := func(a parser.Node) Type { return g.eval(m, a) }
+	t := mixedFold(n, func(a parser.Node) bool { t := eval(a); return t != nil && isReal(t) }, eval)
+	if t == nil {
+		return recv
+	}
+	g.c.noteFloatWiden()
+	return TClass{C: g.c.classes["Array"], Args: []Type{t}}
 }
 
 // foldOps are the operators whose fold over numbers of some classes is a number of one of them.

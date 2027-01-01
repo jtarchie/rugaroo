@@ -735,3 +735,91 @@ module EnumerableTests
     end
   end
 end
+
+module EnumerableTests
+  # A fold that starts from an Integer and is given Floats holds both (decision 652): the whole numbers stay whole.
+  class MixedFoldTest < Minitest::Test
+    def test_a_list_of_both
+      assert_equal "3.5", [1.5, 2].reduce(0) { |a, b| a + b }.inspect
+      assert_equal "3.5", [1.5, 2].inject { |a, b| a + b }.inspect
+      assert_equal "3.5", [1.5, 2].reduce(:+).inspect
+      assert_equal "6.0", [1.5, 2].reduce(2, :*).inspect
+      xs = [1, 2.5, 3]
+      assert_equal "-6.5", xs.reduce(0) { |a, b| a - b }.inspect
+    end
+
+    def test_the_first_steps_stay_whole
+      seen = []
+      [1, 2, 0.5].each_with_index { |_, _| nil }
+      [1, 2, 0.5].reduce(0) do |a, b|
+        seen << a.inspect
+        a + b
+      end
+      assert_equal %w[0 1 3], seen
+    end
+
+    def test_an_empty_list_answers_the_start
+      xs = [1.5]
+      xs.clear
+      assert_equal "0", xs.reduce(0) { |a, b| a + b }.inspect
+      assert_nil(xs.reduce { |a, b| a + b })
+    end
+
+    def test_a_block_that_writes_its_accumulator
+      total = [1.5, 2.5].reduce(0) do |a, b|
+        a += b
+        a
+      end
+      assert_equal "4.0", total.inspect
+      whole = [1, 2].reduce(0) do |a, b|
+        a += b
+        a
+      end
+      assert_equal "3", whole.inspect
+      big = [0.5, 1.5].inject(1) do |a, b|
+        a *= b
+        a
+      end
+      assert_equal "0.75", big.inspect
+    end
+  end
+
+  # sum(nil): nil has no `+`, so only an empty list has an answer.
+  class SumNilTest < Minitest::Test
+    #: (Array[Integer] | Set[Integer]) -> untyped
+    def either(x) = x.sum(nil)
+
+    #: (Array[Integer] | Set[Integer]) -> untyped
+    def either_block(x) = x.sum(nil) { |v| v * 2 }
+
+    def test_empty
+      assert_nil [].sum(nil)
+      assert_nil(either([]))
+      assert_nil(either(Set.new))
+      assert_nil(either_block([]))
+      assert_nil((1...1).sum(nil))
+      assert_nil({}.sum(nil))
+    end
+
+    def test_not_empty
+      err = assert_raises(NoMethodError) { either([1]) }
+      assert_equal "undefined method '+' for nil", err.message
+      assert_raises(NoMethodError) { either(Set[1]) }
+      assert_raises(NoMethodError) { either_block([1]) }
+      assert_raises(NoMethodError) { [1.5].sum(nil) }
+      assert_raises(NoMethodError) { (1..3).sum(nil) { |v| v } }
+      assert_raises(TypeError) { (1..3).sum(nil) }
+    end
+
+    def test_the_block_runs_once_before_it_raises
+      seen = []
+      assert_raises(NoMethodError) do
+        [7, 8].sum(nil) do |v|
+          seen << v
+          v
+        end
+      end
+      assert_equal [7], seen
+    end
+  end
+end
