@@ -1562,8 +1562,8 @@ func (f *fctx) untypedTwinArg(e *entry, recvT Type, args []parser.Node, block pa
 	prefix := "__" + overloadBase(m.Name) + "_"
 	twin := slices.ContainsFunc(rc.C.methodSet(), func(x entry) bool {
 		rest := strings.TrimPrefix(x.M.Name, prefix)
-		// `__tcp_enum` is the block-less form (net-ftp's `Socket.tcp(host, port)`, decision 416) and `__delete_block` the one with a block, not by-class twins
-		if rest == x.M.Name || rest == "" || rest[0] == '_' || rest == "enum" || rest[0] >= '0' && rest[0] <= '9' || x.M.Block != nil {
+		// `__tcp_enum` is the block-less form (net-ftp's `Socket.tcp(host, port)`, decision 416) `__delete_block` the one with a block and `__concat_many` the one for other counts, not by-class twins
+		if rest == x.M.Name || rest == "" || rest[0] == '_' || rest == "enum" || rest == "many" || rest[0] >= '0' && rest[0] <= '9' || x.M.Block != nil {
 			return false
 		}
 		f.c.resolveMethod(x.M) // its parameters, which nothing may have asked for yet
