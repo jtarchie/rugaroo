@@ -3483,6 +3483,19 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 		if g.c.openClassVar(m.Owner, m.Scope, r.Name) != nil {
 			g.flow(g.cvarSlot(m, r.Name), TClass{C: rc.C, Args: g.cvarElems(args)})
 		}
+	case *parser.ConstantReadNode, *parser.ConstantPathNode: // an empty constant its uses fill (decision 671)
+		if _, k := g.lookupConstVal(m, r); k != nil && g.c.openClassVars()[k.RubyName] == k {
+			if g.c.gemFile(k.File) {
+				args = g.cvarElems(args)
+			}
+			for i, t := range args { // a Proc or a mutable String is held untyped, as in a class variable
+				if holdsFunc(t) || holdsStrBuf(t) {
+					args = slices.Clone(args)
+					args[i] = TAny{}
+				}
+			}
+			g.flow("k:"+k.RubyName, TClass{C: rc.C, Args: args})
+		}
 	}
 }
 

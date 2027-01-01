@@ -431,6 +431,43 @@ end
 	}
 }
 
+// TestOpenConstantTyped: an empty constant has the type its uses store, unless one lets it go, and a Hash local's
+// empty lists have the type appended through the slot (decision 671).
+func TestOpenConstantTyped(t *testing.T) {
+	t.Parallel()
+	out := strings.Join(strings.Fields(compileOne(t, `class Pet
+  def name = "pet"
+end
+class Cat < Pet
+  def name = "cat"
+end
+NAMES = []
+SIZES = {}
+LEAKY = []
+NAMES << "a"
+SIZES[:a] = 1
+LEAKY << 1
+def leak = LEAKY
+by_kind = {}
+[Pet.new, Cat.new].each { |x| (by_kind[x.name.size] ||= []) << x }
+words = {}
+words[:a] = []
+words[:a] << "x"
+text = {}
+text[:a] = +"s"
+text[:a] << "t"
+p NAMES.first, NAMES.size, SIZES[:a], leak.size, by_kind.size, words, text
+`)), " ")
+	for _, want := range []string{
+		"var NAMES *Array[String]", "var SIZES *Hash[Symbol, Integer]", "var LEAKY *Array[any]",
+		"by_kind := NewHash[Integer, *Array[PetI]]()", "words := NewHash[Symbol, *Array[String]]()", "text := NewHash[Symbol, *StrBuf]()",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %q in the generated Go", want)
+		}
+	}
+}
+
 // TestIncluderIvarTyped: a module's read of its includers' ivar, and a base's of its subclasses', have the type stored (decision 643).
 func TestIncluderIvarTyped(t *testing.T) {
 	t.Parallel()

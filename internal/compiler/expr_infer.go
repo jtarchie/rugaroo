@@ -539,6 +539,9 @@ func (f *fctx) noteElems(n *parser.CallNode) {
 		f.noteMapBang(n)
 		return
 	}
+	if f.noteSlotElems(n) {
+		return
+	}
 	var t Type
 	var open *bool
 	var elems *[2][]Type
@@ -583,6 +586,53 @@ func (f *fctx) noteElems(n *parser.CallNode) {
 		f.strKeyEvidence(elems[0])
 		f.noteElem(open, &elems[1], args[1])
 	}
+}
+
+// noteSlotElems records `h[k] << v`, `h[k].push(v)` and `(h[k] ||= []) << v` on an open Hash local as a value of
+// the Hash: an Array of v. The list was stored empty (`h[k] = []`), which says nothing of what it holds, so the
+// appends through the slot are the only evidence (decision 671).
+func (f *fctx) noteSlotElems(n *parser.CallNode) bool {
+	if f.pass != 1 || !slices.Contains([]string{"<<", "push", "append", "unshift", "prepend"}, n.Name) {
+		return false
+	}
+	var recv parser.Node
+	var key *parser.ArgumentsNode
+	list := false // the slot is known to hold a list: `<<` is also String's, Integer's and Set's
+	switch r := unparen(n.Receiver).(type) {
+	case *parser.CallNode:
+		if r.Name == "[]" && r.Block == nil && !r.IsSAFE_NAVIGATION() {
+			recv, key = r.Receiver, r.Arguments
+		}
+	case *parser.IndexOrWriteNode:
+		if an, ok := r.Value.(*parser.ArrayNode); ok && len(an.Elements) == 0 && r.Block == nil {
+			recv, key, list = r.Receiver, r.Arguments, true
+		}
+	}
+	lv, ok := recv.(*parser.LocalVariableReadNode)
+	if !ok || key == nil || len(key.Arguments) != 1 {
+		return false
+	}
+	info := f.localInfo(lv.Name)
+	if info == nil || !info.open || !isClass(stripOpt(info.typ), "Hash") {
+		return false
+	}
+	if vals := info.elems[1]; !list && (len(vals) == 0 || slices.ContainsFunc(vals, func(t Type) bool { return !isClass(t, "Array") })) {
+		return false // nothing stored yet, or something that is no Array: what `<<` appends to is not known
+	}
+	args := callArgs(n)
+	if len(args) == 0 || slices.ContainsFunc(args, isSplat) {
+		return false
+	}
+	var ts []Type
+	for _, a := range args {
+		ts = append(ts, f.probeType(a, nil))
+	}
+	el := joinOrAny(ts)
+	if el == nil || holdsAny(el) {
+		return false
+	}
+	info.elems[1] = append(info.elems[1], TClass{C: f.c.classes["Array"], Args: []Type{el}})
+	return false
 }
 
 // splicesArray is the arguments of `a[i, n] = v` or `a[range] = v`.
