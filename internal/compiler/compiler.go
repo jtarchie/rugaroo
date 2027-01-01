@@ -319,6 +319,8 @@ type memoState struct {
 	coerceUser          lazyBool                           // userDefinesCoerce
 	bareRaise           lazyBool                           // gemBareRaise
 	readsCause          lazyBool                           // tracksErrinfo
+	raisedHeld          lazyBool                           // holdsRaised
+	throwsOpen          lazyBool                           // openThrows
 }
 
 // branchKey is where an if/unless/case starts: its line and the column on it (boot.BranchInfo's Loc and Col).

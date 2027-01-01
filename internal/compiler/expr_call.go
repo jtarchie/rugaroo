@@ -241,6 +241,9 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 		// a record's field (infer_record.go): the untyped value read, converted to what every source put there
 		return withNode(f.coerce(n, e, t), t)
 	}
+	if t := f.caughtType(n); t != nil && isAny(e.typ) {
+		return withNode(f.coerce(n, e, t), t)
+	}
 	return e
 }
 

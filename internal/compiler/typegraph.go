@@ -27,6 +27,8 @@ type tgNode struct {
 }
 
 type typeGraph struct {
+	blockVals      map[*parser.BlockNode]Type // what each literal block last evaluated to, for catchType
+	catches        map[string]Type            // each typed catch by callKey, nil where its value stays untyped
 	dynSends       map[*parser.CallNode]*File // sends on an untyped receiver that may write an attr (deadwriters.go)
 	named          map[string]namedRead       // the ivars read by name (namedivartypes.go)
 	mixed          map[mixedKey][]*Method     // overriders' answer for a module, while the class list is mixedN long
@@ -148,6 +150,13 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 		inf.fresh = maps.Clone(g.fresh)
 	}
 	g.fillLambdas(inf)
+	for k, t := range g.catches {
+		if key := pendingKey("catch:" + k); t == nil {
+			delete(inf.Types, key)
+		} else {
+			inf.Types[key] = t
+		}
+	}
 	g.fillShapes(inf)
 	g.dump(inf)
 	for k, n := range g.nodes { // a stored block's self, from where it ran
@@ -189,7 +198,7 @@ func (g *typeGraph) openStrParams() {
 
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	c.callRecv, c.recvKey, c.sendNames = map[*parser.CallNode]Type{}, map[string]Type{}, nil // a solve after a repair retypes receivers: the name sets follow it
-	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lamSlots: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}, fresh: map[pendingKey]bool{}}
+	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, blockVals: map[*parser.BlockNode]Type{}, catches: map[string]Type{}, lambdas: map[lambdaSrc]int{}, lamSlots: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}, fresh: map[pendingKey]bool{}}
 	if c.env.CodegenCheck {
 		g.seen = &tgRecord{vals: map[parser.Node]Type{}, callee: map[*parser.CallNode]*Method{}}
 	}
@@ -1343,6 +1352,9 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 			t = v
 		}
 	}
+	if hasBlock {
+		t = g.catchType(m, n, b, t)
+	}
 	if g.c.gemFreshSite(m.File, n) && isClass(t, "String") { // a mutable String, held untyped (decision 618)
 		g.last = "a gem's new String, shared with whoever holds it"
 		t = TAny{}
@@ -1433,6 +1445,7 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	if t, ok := g.safeNav(m, n, recv, args); ok {
 		return t
 	}
+	g.flowThrow(n, args)
 	if n.Receiver == nil {
 		if d := g.c.topDefs[n.Name]; d != nil && (m.Owner == nil || m.Owner.lookup(n.Name) == nil) { // a top-level def is a private method of every object
 			return g.invoke(m, d, args, n)
@@ -1930,7 +1943,9 @@ func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map
 			}
 		}
 	}
-	return g.loopBody(m, b.Body, true)
+	v := g.loopBody(m, b.Body, true)
+	g.blockVals[b] = v
+	return v
 }
 
 // blockOf is the block a core method's call gives it: the literal one, or for `&:name` the block Ruby makes of the
