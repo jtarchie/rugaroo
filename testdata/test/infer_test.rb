@@ -1695,4 +1695,27 @@ module InferTests
       assert_equal "0", d&.upcase
     end
   end
+
+  # A `**h` of Strings is not what `children:`, whose default is an Array, holds.
+  class InferSplatKeywordsTest < Minitest::Test
+    class Act
+      attr_reader :range, :children
+
+      def initialize(range, before: "", children: [])
+        @range, @before, @children = range, before, children.freeze
+      end
+
+      def label = "#{@before}#{@range}"
+      def add(act) = Act.new(@range, children: @children.to_a + [act])
+    end
+
+    def made(range, attributes) = Act.new(range, **attributes)
+
+    def test_other_keywords_keep_their_type
+      a = made(1, before: "a")
+      root = Act.new(0).add(a).add(made(2, before: "b"))
+      assert_equal [0, 2], [a.children.size, root.children.size]
+      assert_equal %w[a1 0], [a.label, root.label]
+    end
+  end
 end
