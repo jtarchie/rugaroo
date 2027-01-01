@@ -200,7 +200,7 @@ func (f *fctx) windowViewIter(n *parser.CallNode, e *entry, recvT Type) *entry {
 // windowViewEnum is a noteWindowChain-marked blockless `xs.each_cons(n)`'s reusing twin, when the consumer is the prelude's own Enumerator method.
 func (f *fctx) windowViewEnum(n parser.Node, e *entry, recvT Type, block parser.Node) *entry {
 	cn, ok := n.(*parser.CallNode)
-	if !ok || block != nil {
+	if !ok || block != nil || f.inDynContainer { // an untyped value's Enumerator: its consumer may read every window before the block runs
 		return nil
 	}
 	consumer, ok := f.c.windowChain[cn]
