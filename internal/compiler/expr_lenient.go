@@ -84,7 +84,7 @@ func optionalLambdaParams(l *parser.LambdaNode) int {
 // lenientBlockRet types a gem block's untyped value where the method wants Array[U] (flat_map): its unbound type
 // variables are untyped, and the value is converted on return (decision 241).
 func (f *fctx) lenientBlockRet(want, got Type, env map[string]Type) bool {
-	if !f.lenient() || !isAny(got) {
+	if !f.lenient() && !f.anyArm || !isAny(got) {
 		return false
 	}
 	var vs []string

@@ -321,6 +321,12 @@ var dynEachFuncs = []struct{ name, params, ret, body string }{
 	rbEachAny(recv, 1, func(xs ...any) { out.s = append(out.s, xs[0]) })
 	return out
 `},
+	{"rbElemsFor", "recv any, name string", "*Array[any]", `	switch recv.(type) {
+	case nil, Integer, Float, String, Symbol, Boolean:
+		panic(rbNoMethod(name, recv, false))
+	}
+	return rbElemsAny(recv)
+`},
 	{"rbZipAny", "recv any, others ...any", "*Array[any]", `	out := &Array[any]{}
 	os := make([]*Array[any], len(others))
 	for i, o := range others {

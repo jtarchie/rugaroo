@@ -138,13 +138,6 @@ end
 # error: main.rb:3: block takes 2 params but only 1 values are yielded
 # rbs_inline: enabled
 3.downto(1) { |i, j| puts i }
--- untyped_times_block.rb --
-# error: main.rb:6: blocks on untyped receivers are not supported
-# rbs_inline: enabled
-#: (untyped) -> untyped
-def ident(v) = v
-v = ident(3)
-v.times { |i| puts i }
 -- clamp_nil_bound.rb --
 # error: main.rb:3: nil where Integer is expected
 # rbs_inline: enabled
