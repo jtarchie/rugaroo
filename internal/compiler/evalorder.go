@@ -798,6 +798,9 @@ func (f *fctx) editsReceiver(n *parser.CallNode) bool {
 	if !stringEdits[n.Name] && (!strings.HasSuffix(n.Name, "!") || arithmetic[n.Name]) {
 		return false
 	}
+	if _, ok := f.mapFlattened(n); ok { // an Array, and not one to compile without the flatten!
+		return false
+	}
 	t := stripOpt(f.probeType(n.Receiver, nil))
 	if u, ok := t.(TUnion); ok {
 		return slices.ContainsFunc(u.Members, func(m Type) bool { return isClass(m, "String") })

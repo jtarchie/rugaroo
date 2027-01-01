@@ -16,7 +16,7 @@ import (
 func (c *Compiler) refineIvars() {
 	c.nilDefer = nil
 	var cands []*Ivar
-	typed, orig := map[*Ivar]Type{}, map[*Ivar]Type{}
+	typed, orig, open := map[*Ivar]Type{}, map[*Ivar]Type{}, map[*Ivar]Type{}
 	for range 8 { // one typed ivar can type the next: re-discover with it typed
 		n := len(cands)
 		for _, cls := range c.classList {
@@ -25,6 +25,7 @@ func (c *Compiler) refineIvars() {
 				if t := refineContainer(iv.Type, iv.open, iv.elems, iv.Owner != nil && c.gemFile(iv.Owner.File)); typed[iv] == nil {
 					if t == nil {
 						t = c.openIvarType(iv)
+						open[iv] = t
 					}
 					if t == nil {
 						continue
@@ -56,6 +57,8 @@ func (c *Compiler) refineIvars() {
 	snap := c.takeRefineSnap()
 	c.baseFailed = nil
 	base, _ := c.dryRunIvarUsers(cands)
+	c.openTrying = open
+	defer func() { c.openTrying = nil }()
 	attempt := func(d *nilDeferral) (*compileError, bool) {
 		c.nilDefer = d
 		c.dryTry = true

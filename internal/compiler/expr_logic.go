@@ -121,6 +121,8 @@ func (f *fctx) joinAllFrom(n parser.Node, types []Type, lits []bool) Type {
 		if !ok && f.lenient() { // a gem's `dir.directory? ? dir.children : []`: the literal's untyped elements take the other's
 			if k, ok2 := untypedContainerJoin(out, t, outLit, lit); ok2 {
 				j, ok = k, true
+			} else if f.c.openList(out) || f.c.openList(t) { // an Array[untyped] would be a copy of the list Ruby answers here (decision 658)
+				j, ok = TAny{}, true
 			} else if k, ok2 := untypedContainer(out, t); ok2 { // Array[Integer?] and Array[Complex]: Array[untyped], as MRI's holds both (decision 414)
 				j, ok = k, true
 			}

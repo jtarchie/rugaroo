@@ -507,7 +507,9 @@ func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []pars
 	}
 	if storeNames[name] && (isClass(recv.typ, "Hash") || isClass(recv.typ, "Array")) {
 		f.storing++
-		defer func() { f.storing-- }()
+		saved := f.openStore
+		f.openStore = f.openCallStore(n, recv.typ, name, args)
+		defer func() { f.storing--; f.openStore = saved }()
 	}
 	if name == "__getobj__" && len(args) == 0 && block == nil {
 		return f.getobjCall(n, recv)

@@ -345,14 +345,8 @@ func (f *fctx) lenientSplat(a expr) expr {
 // four more: each child becomes itself, its children or nothing): Array#__map_flatten! does both in one step, so the
 // Array is never one of Arrays in between and its elements keep their type (decision 482).
 func (f *fctx) mapFlatten(n *parser.CallNode, expected Type) (expr, bool) {
-	if !f.lenient() || n.Name != "flatten!" || n.Arguments != nil || n.Block != nil {
-		return expr{}, false
-	}
-	in, ok := n.Receiver.(*parser.CallNode)
-	if !ok || in.Name != "map!" || in.Arguments != nil || in.Receiver == nil {
-		return expr{}, false
-	}
-	if _, lit := in.Block.(*parser.BlockNode); !lit {
+	in, ok := f.mapFlattened(n)
+	if !ok {
 		return expr{}, false
 	}
 	// whatever the receiver's type here: an untyped `element.children` is the typed Array at run time, and a plain map!
@@ -360,4 +354,18 @@ func (f *fctx) mapFlatten(n *parser.CallNode, expected Type) (expr, bool) {
 	call := *in
 	call.Name, call.Location = "__map_flatten!", n.Location
 	return f.genCall(&call, expected), true
+}
+
+// mapFlattened is the `xs.map! do |x| ... end` that mapFlatten's n flattens. It has no type of its own: a typed xs
+// cannot hold the Arrays its block answers.
+func (f *fctx) mapFlattened(n *parser.CallNode) (*parser.CallNode, bool) {
+	if !f.lenient() || n.Name != "flatten!" || n.Arguments != nil || n.Block != nil {
+		return nil, false
+	}
+	in, ok := n.Receiver.(*parser.CallNode)
+	if !ok || in.Name != "map!" || in.Arguments != nil || in.Receiver == nil {
+		return nil, false
+	}
+	_, lit := in.Block.(*parser.BlockNode)
+	return in, lit
 }

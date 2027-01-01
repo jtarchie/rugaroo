@@ -25,7 +25,7 @@ func (g *typeGraph) nilIvars() map[string]bool {
 	return out
 }
 
-// widenNilIvars makes them hold nil, where the type they have cannot.
+// widenNilIvars makes them, and the accessors declared over them, hold nil where the type they have cannot.
 func (c *Compiler) widenNilIvars() {
 	if c.infer == nil || len(c.infer.NilIvars) == 0 {
 		return
@@ -33,7 +33,9 @@ func (c *Compiler) widenNilIvars() {
 	for _, cls := range c.classList {
 		for _, iv := range cls.IvarList {
 			if iv.Owner == cls && c.infer.NilIvars[cls.Name+iv.Name] && !isOpt(iv.Type) && !isAny(iv.Type) && !isNil(iv.Type) && !leafOpt(TOpt{Elem: iv.Type}) {
-				iv.Type = TOpt{Elem: iv.Type}
+				was := iv.Type
+				iv.Type = TOpt{Elem: was}
+				c.widenAttrs(iv, was)
 			}
 		}
 	}

@@ -41,3 +41,8 @@ p sd_d.class, sd_d.loud, sd_c.loud
 require "solve_enc"
 se = SolveEnc.new("a = \"é\"; bcd\n")
 p se.slice(0, 3), se.slice(5, 1), se.slice(8, 4), se.slice(8..10), se.slice(2)
+require "solve_setter"
+p SolveSetter::Work.new(%w[a b c]).wrap, SolveSetter::Work.new(%w[a]).rows, SolveSetter::Work.new(%w[a b]).either
+p SolveSetter::Work.new(%w[a b]).copy(SolveSetter::Node.new("other")), SolveSetter::Work.new(%w[a b a]).split
+show = SolveSetter::Show.new
+p show.call(:plain, SolveSetter::Node.new("n")), show.call(:loud, SolveSetter::Node.new("m"))
