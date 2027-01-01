@@ -70,7 +70,14 @@ func (f *Fiber) resume(args []any) any {
 	}
 	f.state = rbFiberResumed
 	f.arg = rbFiberPack(args)
+	var held *any
+	if rbErrinfoSwap != nil { // $! is the fiber's own: one that yields inside a rescue keeps it (decision 103)
+		held = rbErrinfoSwap(f.errinfo)
+	}
 	v, ok := f.next()
+	if rbErrinfoSwap != nil {
+		f.errinfo = rbErrinfoSwap(held)
+	}
 	if !ok {
 		f.state = rbFiberDead
 		f.stop()

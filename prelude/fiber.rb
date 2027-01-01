@@ -4,7 +4,7 @@ class FiberError < StandardError; end
 
 # A coroutine (iter.Pull): resume is next(), Fiber.yield is yield() (decisions 140, 403); values are untyped, as Ractor messages are.
 
-# @go_type struct { blk func(any) any; next func() (any, bool); stop func(); yield func(any) bool; arg any; val any; err any; state rbFiberState; catches []any; blocking bool; storage *Hash[Symbol, any] }
+# @go_type struct { errinfo *any; blk func(any) any; next func() (any, bool); stop func(); yield func(any) bool; arg any; val any; err any; state rbFiberState; catches []any; blocking bool; storage *Hash[Symbol, any] }
 class Fiber < Object
   # storage: true (the default) copies the current fiber's storage, nil starts empty, a Hash is copied (Symbol keys)
   #: (?blocking: bool, ?storage: untyped) { (untyped) -> untyped } -> Fiber

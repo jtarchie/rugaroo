@@ -47,7 +47,7 @@ example	lines	dyn_calls	every_name
 045_stringio	4914	0	0
 046_digests	10983	0	0
 047_strscan	6731	0	0
-048_time_parse	6467	0	0
+048_time_parse	6992	0	0
 049_csv	7972	0	0
 050_format_regexp	13950	1	0
 051_argv_env	9713	0	0

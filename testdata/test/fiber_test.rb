@@ -152,5 +152,40 @@ module FiberTests
       sums = Array.new(4) { Thread.new { [fiber_sum_many, Fiber.current == Fiber.current] } }.map(&:value)
       assert_equal [[499_500, true]] * 4, sums
     end
+
+    # $! is each fiber's own: one that yields inside a rescue keeps it and leaves the resumer's alone
+    def test_errinfo_is_the_fibers_own
+      f = Fiber.new do
+        begin
+          raise "inner"
+        rescue StandardError
+          Fiber.yield $!.message
+          Fiber.yield $!.message
+        end
+        Fiber.yield $!
+      end
+      assert_equal "inner", f.resume
+      assert_nil $!
+      begin
+        raise "outer"
+      rescue StandardError
+        assert_equal %w[inner outer], [f.resume, $!.message]
+      end
+      assert_nil f.resume
+      assert_nil $!
+    end
+
+    def test_errinfo_is_the_enumerators_own
+      e = Enumerator.new do |y|
+        raise "inner"
+      rescue StandardError
+        y << 1
+        y << 2
+      end
+      assert_equal 1, e.next
+      assert_nil $!
+      assert_equal 2, e.next
+      assert_nil $!
+    end
   end
 end

@@ -965,7 +965,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.InstanceVariableWriteNode:
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
-			if !storageCall(n.Value) || !g.storedBack(m, n.Name, v) {
+			if (!storageCall(n.Value) || !g.storedBack(m, n.Name, v)) && (!isAny(v) || !castsMember(m)) {
 				g.flow(ivarSlot(g.ivarOwner(m), n.Name), v)
 			}
 			g.assigned(n.Name, nil, nil)
@@ -3588,6 +3588,12 @@ func (g *typeGraph) partJoinAll(ts []Type) Type {
 		}
 	}
 	return out
+}
+
+// castsMember is a generated Struct/Data method that stores an untyped value as the member's own type, which its typed
+// writes decide: every such class has them, used or not, and they made each member untyped.
+func castsMember(m *Method) bool {
+	return m.valueGen && (m.Name == "[]=" || m.Name == "__kw_initialize")
 }
 
 // attrWriters indexes the program's attr writers by name.

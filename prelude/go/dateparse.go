@@ -454,7 +454,9 @@ func (f *rbDateFrags) complete(clock bool) {
 			f.fill(rbFWday, 1)
 		}
 	}
-	f.v[rbFSec] = min(f.v[rbFSec], 59)
+	if f.v[rbFSec] == 60 { // a leap second; 61 and up are an invalid date
+		f.v[rbFSec] = 59
+	}
 }
 
 // rbOrdinalJD, rbCommercialJD and rbWeeknumJD validate a day of a year, an ISO week's day and a %U or %W week's day

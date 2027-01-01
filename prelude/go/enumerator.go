@@ -29,6 +29,7 @@ type Enumerator_Select_Any interface {
 // rbExt is an enumerator's external iteration (next/peek/rewind): iter.Pull over its sequence, started on the first next. A pull never finished nor rewound leaves its coroutine parked until exit (decision 140).
 type rbExt[E comparable] struct {
 	pull    func() (E, bool)
+	errinfo *any // its own $!, as a Fiber's (decision 103)
 	stop    func()
 	peeked  bool
 	val     E
@@ -45,7 +46,7 @@ func (x *rbExt[E]) fill(seq func(func(E) bool), result func() any) {
 			x.pull, x.stop = iter.Pull(iter.Seq[E](seq))
 			x.started = true
 		}
-		v, ok := x.pull()
+		v, ok := x.step()
 		if ok {
 			x.val, x.peeked = v, true
 			return
@@ -53,6 +54,15 @@ func (x *rbExt[E]) fill(seq func(func(E) bool), result func() any) {
 		x.done = true
 	}
 	panic(rbStopIteration(result()))
+}
+
+// step is one pull, with $! the enumerator's own while it runs.
+func (x *rbExt[E]) step() (E, bool) {
+	if rbErrinfoSwap != nil {
+		held := rbErrinfoSwap(x.errinfo)
+		defer func() { x.errinfo = rbErrinfoSwap(held) }() // what the block raises comes out of the pull
+	}
+	return x.pull()
 }
 
 func (x *rbExt[E]) next(seq func(func(E) bool), result func() any) E {

@@ -175,10 +175,23 @@ func rbRationalOf(x any) *Rational {
 		}
 		panic(rbConvGives(v, "Rational", "to_r", got))
 	}
-	if i, ok := rbCheckInt(v); ok {
+	if i, ok := rbQuietInt(v); ok {
 		return rbRat(int64(i), 1)
 	}
 	panic(NewTypeError(Ref(String("can't convert " + rbConvName(v) + " into Rational"))))
+}
+
+// rbQuietInt is rbCheckInt, where an exception to_int raises is no Integer: MRI's Rational() rescues it.
+func rbQuietInt(v any) (i Integer, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, isErr := rbWrapPanic(r).(StandardErrorI); !isErr {
+				panic(r)
+			}
+			i, ok = 0, false
+		}
+	}()
+	return rbCheckInt(v)
 }
 
 // rbRational is Kernel#Rational(n, d): n over d, each converted as rbRationalOf.

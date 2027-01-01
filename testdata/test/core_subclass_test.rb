@@ -416,6 +416,39 @@ module CoreSubclassTests
       def z = 1
     end
 
+    # `super(*args)` into Hash.new's optional default
+    class Splatted < Hash
+      def initialize(*args)
+        self[:foo] = :bar
+        super(*args)
+      end
+    end
+
+    class SplattedStrings < Hash
+      def initialize(*args) = super(*args)
+    end
+
+    # nothing makes one, so its args have no type
+    class SplattedUnused < Hash
+      def initialize(*args) = super(*args)
+    end
+
+    class OwnToHash < Hash
+      def to_hash = { "own" => "to_hash" }
+    end
+
+    def test_an_own_to_hash_of_another_type
+      assert_equal [{ 1 => 2, 3 => 4 }, { 5 => 6 }], [{ 1 => 2 }.merge(OwnToHash[3, 4]), { 1 => 2 }.replace(OwnToHash[5, 6])]
+      assert_equal({ "own" => "to_hash" }, OwnToHash.new.to_hash)
+    end
+
+    def test_super_of_a_splat_is_the_default
+      assert_equal [:bar, 3], [Splatted.new(3)[:foo], Splatted.new(3)[9]]
+      assert_nil Splatted.new[9]
+      assert_equal "s", SplattedStrings.new("s")[1]
+      assert_nil SplattedStrings.new[1]
+    end
+
     def test_brackets
       o = Opts["a" => 1]
       assert_equal [Opts, "hi 1", 1], [o.class, o.hi, o["a"]]

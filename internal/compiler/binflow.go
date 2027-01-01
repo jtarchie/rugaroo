@@ -1313,6 +1313,7 @@ func (s *strFlow) binWarn(r *encReach) {
 	encs, at := r.encs, s.maybeIn(r)
 	str := s.c.classes["String"]
 	for _, c := range s.bin.calls {
+		s.file = c.file                                                   // what text reads from: the walk is over, and left the last file here
 		if name := symbolArg(c.n.Block); name != "" && len(c.user) == 0 { // `xs.map(&:length)`
 			places := s.bin.vals[s.bin.keyIn(c, c.n.Block)]
 			if i := slices.IndexFunc(places, func(p int) bool {

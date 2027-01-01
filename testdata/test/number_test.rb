@@ -2386,7 +2386,13 @@ module NumberTests
                    [number_double(2), number_double(2.5), number_double(Rational(1, 3)), number_double(Complex(1, 2)), number_double(BigDecimal("1.5"))]
     end
 
+    # Rational() takes an error in to_int for "not a number"
+    class RaisingToInt
+      def to_int = raise(NoMethodError)
+    end
+
     def test_numeric_case_is_a_and_narrowing
+      assert_raises(TypeError) { Rational(RaisingToInt.new) }
       vs = [1, 1.5, Rational(1, 2), Complex(0, 0), BigDecimal("1"), "1", nil, :x]
       assert_equal ["int 2", "float 1", "number false", "number true", "number false", "other", "other", "other"], vs.map { |v| number_numeric_kind(v) }
       assert_equal [true, true, true, true, true, false, false, false], vs.map { |v| v.is_a?(Numeric) }

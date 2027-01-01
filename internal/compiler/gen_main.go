@@ -39,8 +39,8 @@ func (c *Compiler) emitMain() {
 	list := []ast.Stmt{exprS(goCall("rbTrapSignals", "")), &ast.DeferStmt{Call: goCall("rbFlush", "")}, &ast.DeferStmt{Call: goCall("rbTopRecover", "")}}
 	text := "\trbTrapSignals()\n\tdefer rbFlush()\n\tdefer rbTopRecover()\n"
 	if c.tracksErrinfo() { // at_exit handlers read $! (decision 103)
-		list = append(list, &ast.DeferStmt{Call: goCall("rbErrinfoExit", "")})
-		text += "\tdefer rbErrinfoExit()\n"
+		list = append(list, &ast.AssignStmt{Lhs: []ast.Expr{id("rbErrinfoSwap")}, Tok: token.ASSIGN, Rhs: []ast.Expr{id("rbErrinfoThread")}}, &ast.DeferStmt{Call: goCall("rbErrinfoExit", "")})
+		text += "\trbErrinfoSwap = rbErrinfoThread\n\tdefer rbErrinfoExit()\n"
 	}
 	src := &stmtList{}
 	failed := false

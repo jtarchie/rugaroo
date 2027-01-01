@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"maps"
 	"slices"
 	"strconv"
@@ -361,11 +362,21 @@ func (c *Compiler) emitSplatObj() {
 		}
 		params, ret := c.sig(m, nil)
 		shape := "interface{ " + m.GoName + "(" + params + ") " + ret + " }"
-		if seen[shape] || !strings.HasPrefix(ret, "*Array[") && ret != "any" {
+		got := ast.Expr(id("a"))
+		switch {
+		case seen[shape]:
+			continue
+		case strings.HasPrefix(ret, "**Array["): // one that may answer nil, which leaves x itself
+			got = &ast.StarExpr{X: got}
+		case !strings.HasPrefix(ret, "*Array[") && ret != "any":
 			continue
 		}
 		seen[shape] = true
-		arms = append(arms, caseOf(typesX(shape), retX(goCall("rbSplatAny", "", goCall("any", "", methodCall(id("r"), m.GoName))))))
+		answered := ast.Expr(&ast.BinaryExpr{X: id("a"), Op: token.NEQ, Y: id("nil")})
+		if ret == "any" {
+			answered = &ast.BinaryExpr{X: goCall("rbUnbox", "", id("a")), Op: token.NEQ, Y: id("nil")}
+		}
+		arms = append(arms, caseOf(typesX(shape), ifThen(define(xs(id("a")), methodCall(id("r"), m.GoName)), answered, retX(goCall("rbSplatAny", "", got)))))
 	}
 	splat := retX(goCall("rbSplatAny", "", id("x")))
 	if len(arms) == 0 { // no class has its own to_a: a switch would bind r for nothing
