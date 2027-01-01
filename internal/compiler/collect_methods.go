@@ -653,7 +653,28 @@ func (c *Compiler) defParams(m *Method, ps *parser.ParametersNode) (names []stri
 			m.BlockParam = *amperParam(ps).Name
 		}
 	}
-	return names, defaults, rest
+	return distinctForSuper(m, names), defaults, rest
+}
+
+// distinctForSuper names a repeated `_` parameter apart where a bare `super` passes each one's own value (httpx's `def
+// initialize(_, _, options)`): by name, the parent would get the first one's twice (decision 672).
+func distinctForSuper(m *Method, names []string) []string {
+	if m.Node == nil || m.Node.Body == nil {
+		return names
+	}
+	var zsuper, asked bool
+	for i, name := range names {
+		if !strings.HasPrefix(name, "_") || !slices.Contains(names[:i], name) {
+			continue
+		}
+		if !asked {
+			zsuper, asked = zsuperIn(m.Node.Body) != nil, true
+		}
+		if zsuper {
+			names[i] = name + "_again" + strconv.Itoa(i)
+		}
+	}
+	return names
 }
 
 // addConstSingletonDef is `X = K.new(...)` then `def X.m`: X's singleton class becomes a hidden subclass of K holding

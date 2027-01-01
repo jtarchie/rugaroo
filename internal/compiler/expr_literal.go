@@ -41,7 +41,7 @@ func (f *fctx) genSugar(n parser.Node) expr {
 			c, _ := f.condX(&parser.LocalVariableReadNode{Name: f.m.optionalBlockLocal(), Location: n.Location})
 			return f.definedIf("yield", c)
 		}
-		switch v := n.Value.(type) {
+		switch v := unparen(n.Value).(type) {
 		case *parser.InstanceVariableReadNode: // decision 153: the object's assigned bit, or nil for an ivar self's class never has
 			var iv *Ivar
 			if f.owner != nil && !f.owner.universal {
@@ -64,6 +64,10 @@ func (f *fctx) genSugar(n parser.Node) expr {
 			_ = catchCompileError(func() { _, k = f.c.lookupConst(f.f, v, f.lex) }) // a private path: definedKind's nil
 			if k != nil && k.guarded {
 				return f.definedIf("constant", constSet(k))
+			}
+		case *parser.GlobalVariableReadNode: // the program's own is defined once an assignment has run (decision 672)
+			if k := f.c.globals[v.Name]; k != nil && k.guarded {
+				return f.definedIf("global-variable", constSet(k))
 			}
 		case *parser.ClassVariableReadNode: // one only a method assigns (i18n's `@@available_locales`) is defined once that has run
 			if k := f.lookupClassVar(v.Name); k != nil && k.inMethod {

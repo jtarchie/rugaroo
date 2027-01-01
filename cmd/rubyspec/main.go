@@ -699,9 +699,10 @@ type program struct {
 	seed       *rugaroo.Inference // parameter types from the last compile, which each cut barely changes
 	mocks      []*mockClass       // mocks the rewrite made classes of, loaded as one more file
 	mockN      int
-	gems       string   // the directory whose Gemfile answers the specs' gem requires
-	noGems     bool     // the bundle lacks a gem the specs require: compiled without gems
-	hoisted    []string // classes and modules examples define, moved to the top level
+	gems       string         // the directory whose Gemfile answers the specs' gem requires
+	noGems     bool           // the bundle lacks a gem the specs require: compiled without gems
+	hoisted    []string       // classes and modules examples define, moved to the top level
+	cuts       map[string]int // statements cutInClass took from a fixture's class, by file:line
 }
 
 type source struct {
@@ -709,7 +710,7 @@ type source struct {
 }
 
 func load(ctx context.Context, p *parser.Parser, root string, specs []string, gems string) (*program, error) {
-	prog := &program{p: p, root: root, gems: gems, byName: map[string]*source{}, shared: map[string]sharedSpec{}}
+	prog := &program{p: p, root: root, gems: gems, byName: map[string]*source{}, shared: map[string]sharedSpec{}, cuts: map[string]int{}}
 	text := mspec
 	if os.Getenv("RUGAROO_INT_OVERFLOW") == "promote" { // a Bignum exists (decisions 372, 572), so mspec's helper does too
 		text += "\ndef bignum_value(plus = 0) = 0x1_0000_0000_0000_0000 + plus\n" // mspec's 2**64 + plus

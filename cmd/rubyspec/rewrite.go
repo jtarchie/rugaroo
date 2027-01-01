@@ -770,9 +770,51 @@ func (prog *program) skipAt(ctx context.Context, r *result, name string, line in
 			return nil
 		}
 	}
+	if cls, ok := st.(*parser.ClassNode); ok {
+		if ed, ok := prog.cutInClass(src, cls, lines, line, reason); ok {
+			src.text = apply(src.text, []edit{ed})
+			r.dropped = append(r.dropped, skipped{where, reason})
+			return nil
+		}
+	}
 	src.text = apply(src.text, []edit{blankLoc(src.text, st.GetLocation())})
 	r.dropped = append(r.dropped, skipped{where, reason})
 	return nil
+}
+
+// classCuts is how many statements a fixture's class loses one by one, a compile each, before it goes whole.
+const classCuts = 12
+
+// cutInClass is the edit for an error inside a fixture's class: the method there skips the example that calls it, with the
+// reason; another statement, or a method that fails again, goes. ok is false when the class goes whole.
+func (prog *program) cutInClass(src *source, cls *parser.ClassNode, lines lineIndex, line int, reason string) (edit, bool) {
+	body, _ := cls.Body.(*parser.StatementsNode)
+	st := innermostStatement(body, lines, line, true)
+	key := src.name + ":" + strconv.Itoa(lines.line(cls.Location.StartOffset))
+	if st == nil || prog.cuts[key] == classCuts {
+		return edit{}, false
+	}
+	prog.cuts[key]++
+	d, ok := st.(*parser.DefNode)
+	if call, isCall := st.(*parser.CallNode); isCall && len(callArgs(call)) == 1 { // `private def m`
+		d, ok = callArgs(call)[0].(*parser.DefNode)
+	}
+	if !ok || d.Body == nil {
+		return blankLoc(src.text, st.GetLocation()), true
+	}
+	s, e := span(d.Body.GetLocation())
+	if b, ok := d.Body.(*parser.BeginNode); ok && b.BeginKeywordLoc == nil && d.EndKeywordLoc != nil { // `def m ... rescue ... end`: it spans the whole def
+		if b.Statements == nil {
+			return blankLoc(src.text, st.GetLocation()), true
+		}
+		s, e = b.Statements.Location.StartOffset, d.EndKeywordLoc.StartOffset
+	}
+	const skip = "raise Minitest::Skip, "
+	if strings.HasPrefix(src.text[s:e], skip) {
+		return blankLoc(src.text, st.GetLocation()), true
+	}
+	msg := strings.ReplaceAll(strconv.Quote("rugaroo: "+reason), "#", `\#`)
+	return edit{s, e, skip + msg + strings.Repeat("\n", strings.Count(src.text[s:e], "\n")) + " "}, true
 }
 
 func callArg(c *parser.CallNode) parser.Node {
@@ -828,7 +870,7 @@ func findExample(n parser.Node, lines lineIndex, line int) *parser.CallNode {
 	return found
 }
 
-// innermostStatement is the statement holding line, descending into describe, class and module bodies; a fixture's class goes whole, since its unannotated methods fail one round each.
+// innermostStatement is the statement holding line, descending into describe, class and module bodies; a fixture's class is the statement (cutInClass looks inside).
 func innermostStatement(stmts *parser.StatementsNode, lines lineIndex, line int, spec bool) parser.Node {
 	if stmts == nil {
 		return nil

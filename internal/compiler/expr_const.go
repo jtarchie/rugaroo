@@ -64,7 +64,10 @@ func (f *fctx) definedKind(v parser.Node) string {
 			return "class variable"
 		}
 		return ""
-	case *parser.GlobalVariableReadNode: // MRI's builtins always are; rugaroo rejects assigning any other (decision 109), so it never is
+	case *parser.GlobalVariableReadNode: // MRI's builtins always are; the program's own once assigned, genSugar's run-time answer
+		if k := f.c.globals[v.Name]; k != nil {
+			f.errorf(v, "defined?(%s) inside another expression is not supported; use defined?(%s) first", v.Name, v.Name)
+		}
 		if slices.Contains(mriGlobals, v.Name) || englishGlobals[v.Name] != "" || englishMatchRefs[v.Name] != "" { // English's are defined whatever they hold
 			return "global-variable"
 		}
@@ -245,6 +248,9 @@ func (f *fctx) definedCall(v *parser.CallNode) string {
 	}
 	if e.M.Private && !kernelModuleFunction(e.M, rt) {
 		return ""
+	}
+	if e.M.Protected && (f.owner == nil || f.owner != e.Owner && !slices.Contains(f.owner.allAncestors(), e.Owner)) {
+		return "" // callable only from inside the owner's family
 	}
 	return "method"
 }

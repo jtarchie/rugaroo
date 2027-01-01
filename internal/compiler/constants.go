@@ -525,6 +525,24 @@ func (c *Compiler) userGlobals() {
 			return false
 		})
 	}
+	c.askedGlobals()
+}
+
+// askedGlobals gives a set flag to each global a `defined?($x)` asks about: defined once an assignment has run (decision 672).
+func (c *Compiler) askedGlobals() {
+	for _, f := range c.files {
+		if f.isPrelude() || f.Root == nil {
+			continue
+		}
+		anyNode(f.Root, func(n parser.Node) bool {
+			if d, ok := n.(*parser.DefinedNode); ok {
+				if g, ok := unparen(d.Value).(*parser.GlobalVariableReadNode); ok && c.globals[g.Name] != nil {
+					c.globals[g.Name].guarded = true
+				}
+			}
+			return false
+		})
+	}
 }
 
 // guardGlobals gives a set flag to each global some `||=` writes and whose type cannot say it is still nil: `$t ||= {}`
