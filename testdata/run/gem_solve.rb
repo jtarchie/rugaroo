@@ -53,3 +53,10 @@ sf = SolveForward.new(SolveForward::Buffer.new("abc"))
 p sf.scan, sf.parse(SolveForward::Buffer.new("hello")).upcase
 sf_keys = [1, "ell", /l+/, 1..2, 9, "z"]
 p sf_keys.map { |k| SolveForward::Buffer.new("hello").at(k) }
+
+# A base class calling what only its subclasses define (decision 660).
+require "solve_below"
+[SolveBelow33, SolveBelow20].each do |k|
+  below = k.new
+  p below.engine.new?, below.label, below.enc
+end

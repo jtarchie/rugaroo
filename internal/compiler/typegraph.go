@@ -1715,6 +1715,9 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 		}
 	}
 	if e == nil {
+		if t, ok := g.descendantCall(m, n, rc.C, args); ok {
+			return t
+		}
 		return g.gapOf("no method " + rc.C.RubyName + "#" + n.Name)
 	}
 	if e.M.File != nil && !e.M.File.isPrelude() && e.M.Kind == kindDef && e.M.Node != nil {
