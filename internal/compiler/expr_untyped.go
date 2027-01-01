@@ -1013,7 +1013,13 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		return expr{}, false
 	}
 	f.varDecl(tmp, "any", nil)
-	f.openTypeSwitch(r, goCall("rbUnbox", "", f.coerce(n, recv, TAny{})))
+	on, rest := f.coerce(n, recv, TAny{}), goExpr(r)
+	if f.looseOn() && len(args) > 0 { // r is a String's text as it is now: an argument may change it (`s + (s << "x")`, decision 619)
+		rest = goExpr(f.newTmp())
+		f.define(rest, on)
+		on = rest
+	}
+	f.openTypeSwitch(r, goCall("rbUnbox", "", on))
 	if shift {
 		f.caseClause(goExpr("interface{ _ShiftAny() any }"))
 		f.indent++
@@ -1025,7 +1031,7 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		f.arm(func() { f.assignTo(goExpr(tmp), f.coerce(n, f.genMethodCall(n, a.on, name, args, nil), TAny{})) })
 	}
 	f.caseClause(nil)
-	f.arm(func() { f.assignTo(goExpr(tmp), nodeOf(f.genDynCall(n, expr{x: goExpr(r), typ: TAny{}}, name, args))) })
+	f.arm(func() { f.assignTo(goExpr(tmp), nodeOf(f.genDynCall(n, expr{x: rest, typ: TAny{}}, name, args))) })
 	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: TAny{}}, true
 }
