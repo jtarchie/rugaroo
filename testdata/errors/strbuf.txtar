@@ -51,13 +51,6 @@ s = Set.new
 s << buf
 buf << "x"
 p s.include?("a"), s.include?("ax"), s.size, t
--- strbuf_iter_append.rb --
-# error: undefined method each_char for String: the String is appended to through an alias (decision 543) and may
-s = +"abc"
-t = s
-n = 0
-s.each_char { |c| t << c if (n += 1) < 3 }
-p s
 -- strbuf_tap_then.rb --
 # warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 s = +"a"

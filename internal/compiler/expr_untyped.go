@@ -150,17 +150,20 @@ func (f *fctx) dynBlockArgCall(n parser.Node, recv expr, name string, args []par
 }
 
 // universalBlockCall is universalCall with a block: one method every receiver shares, or a gem's untyped each.
-func (f *fctx) universalBlockCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+func (f *fctx) universalBlockCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr { //nolint:cyclop // one case per form of call
 	if e := f.c.universalOnly(name); e != nil { // the same method on every receiver: no dispatch needed
 		return f.callEntry(n, e, recv, args, block)
 	}
 	if f.c.isNumericMod(classOf(recv.typ)) {
 		f.errorf(n, "a block on a Numeric is not supported: narrow it with is_a? first (decision 142)")
 	}
-	if b, ok := block.(*parser.BlockNode); ok && name == "each" && len(args) == 0 && f.lenient() && isAny(recv.typ) {
+	if b, ok := block.(*parser.BlockNode); ok && name == "each" && len(args) == 0 && f.blocksOnAny() && isAny(recv.typ) {
+		if !f.lenient() && f.uncaughtBreak(b) {
+			return f.dynBlockBreakCatch(b, func() expr { return f.dynEach(n, recv, b) })
+		}
 		return f.dynEach(n, recv, b)
 	}
-	if ba, ok := block.(*parser.BlockArgumentNode); ok && name == "each" && len(args) == 0 && f.lenient() && f.c.goType(recv.typ) != "" && (isAny(recv.typ) || isTypeVar(recv.typ)) &&
+	if ba, ok := block.(*parser.BlockArgumentNode); ok && name == "each" && len(args) == 0 && f.blocksOnAny() && f.c.goType(recv.typ) != "" && (isAny(recv.typ) || isTypeVar(recv.typ)) &&
 		f.isBlockParam(ba.Expression) && !f.iterator && f.blockSig != nil && len(f.blockSig.Params) >= 1 && len(f.blockSig.Params) <= 2 {
 		return f.dynEachForward(n, recv)
 	}
@@ -168,16 +171,19 @@ func (f *fctx) universalBlockCall(n parser.Node, recv expr, name string, args []
 		return e
 	}
 	name = f.untypedEnumName(recv, name, args)
+	if !f.lenient() && strEditBlocks[name] && f.c.hasSharedStrs() {
+		f.errorf(n, "%s with a block on a String held untyped is not supported where Strings are edited in place: the block may edit it, which Ruby refuses", name)
+	}
 	if f.foldsUntyped(name, block) && f.heldAsAny(recv.typ) {
 		return f.dynEnumBlock(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), name, args, block)
 	}
-	if b, ok := block.(*parser.BlockNode); ok && f.lenient() {
+	if b, ok := block.(*parser.BlockNode); ok && f.blocksOnAny() {
 		if stringArm(recv, name, args, b) {
 			return f.dynStringBlock(n, recv, name, b)
 		}
 		return f.genDynBlockCall(n, recv, name, args, b)
 	}
-	if ba, ok := block.(*parser.BlockArgumentNode); ok && f.lenient() {
+	if ba, ok := block.(*parser.BlockArgumentNode); ok && f.blocksOnAny() {
 		if e, ok := f.dynBlockArgCall(n, recv, name, args, ba); ok {
 			return e
 		}
@@ -187,9 +193,27 @@ func (f *fctx) universalBlockCall(n parser.Node, recv expr, name string, args []
 	return expr{}
 }
 
+// strEditBlocks read the receiver's text while their block runs: MRI raises when the block edits it.
+var strEditBlocks = map[string]bool{"gsub": true, "sub": true, "gsub!": true, "sub!": true}
+
+// blocksOnAny reports whether a block may run on a receiver whose class only the run knows: in gem code always, in the
+// program's own once a compile that types every such receiver has failed (decision 669). The prelude's is typed.
+func (f *fctx) blocksOnAny() bool {
+	if f.lenient() {
+		return true
+	}
+	if f.f == nil || f.f.isPrelude() {
+		return false
+	}
+	if !f.c.blocksAny && f.c.blocksAsked != nil {
+		*f.c.blocksAsked = true
+	}
+	return f.c.blocksAny
+}
+
 // foldsUntyped reports a call dynEnumBlock takes: any of its names in a gem, `reduce(:+)` in the program's own code.
 func (f *fctx) foldsUntyped(name string, block parser.Node) bool {
-	return dynEnumNames[name] && (f.lenient() || f.symbolFold(name, block))
+	return dynEnumNames[name] && (f.blocksOnAny() || f.symbolFold(name, block))
 }
 
 // symbolFold is `x.reduce(:+)` (injectSymbol) in the program's own code: the Symbol names the operator, so no block is untyped.
@@ -321,8 +345,8 @@ func (f *fctx) genDynBlockCall(n parser.Node, recv expr, name string, args []par
 	if slices.ContainsFunc(names, func(p blockParam) bool { return p.Rest }) { // a destructuring one binds as any closure's does (rubocop's `with_object({}) do |(line, i), acc|`; decision 444)
 		f.errorf(n, "a block with a rest parameter on an untyped receiver is not supported")
 	}
-	if b.Body != nil && (blockBreaks(b.Body) || blockBreaksValue(b.Body)) && (f.breakCatch == nil || f.breakCatch.block != b) {
-		return f.dynBlockBreakCatch(n, recv, name, args, b)
+	if f.uncaughtBreak(b) {
+		return f.dynBlockBreakCatch(b, func() expr { return f.genDynBlockCall(n, recv, name, args, b) })
 	}
 	if f.c.dynBlockNames == nil {
 		f.c.dynBlockNames = map[string]bool{}
@@ -334,11 +358,16 @@ func (f *fctx) genDynBlockCall(n parser.Node, recv expr, name string, args []par
 	return f.genDynCall(n, recv, name, append(slices.Clone(args), &exprNode{e: expr{x: arg, typ: TAny{}}}))
 }
 
-// dynBlockBreakCatch is genDynBlockCall for a block that breaks: the call runs inside a function that recovers the
+// uncaughtBreak reports a block that breaks out of its call with nothing set to catch it yet.
+func (f *fctx) uncaughtBreak(b *parser.BlockNode) bool {
+	return b.Body != nil && (blockBreaks(b.Body) || blockBreaksValue(b.Body)) && (f.breakCatch == nil || f.breakCatch.block != b)
+}
+
+// dynBlockBreakCatch is call, a dynamic call with a block that breaks: the call runs inside a function that recovers the
 // block's rbBreak, and its value is the break's when one leaves it (decisions 241, 444).
-func (f *fctx) dynBlockBreakCatch(n parser.Node, recv expr, name string, args []parser.Node, b *parser.BlockNode) expr {
+func (f *fctx) dynBlockBreakCatch(b *parser.BlockNode, call func() expr) expr {
 	saved, out := f.breakCatch, f.buf
-	bc := &breakCatch{block: b, id: fmt.Sprintf("%s:%d", f.f.Name, b.Location.StartOffset)}
+	bc := &breakCatch{block: b, any: true, id: fmt.Sprintf("%s:%d", f.f.Name, b.Location.StartOffset)}
 	tmp := f.newTmp()
 	f.breakCatch, f.buf = bc, &stmtList{}
 	restored := false
@@ -348,7 +377,7 @@ func (f *fctx) dynBlockBreakCatch(n parser.Node, recv expr, name string, args []
 		}
 	}()
 	f.indent++
-	e := f.genDynBlockCall(n, recv, name, args, b)
+	e := call()
 	f.assignTo(goExpr(tmp), nodeOf(e))
 	f.indent--
 	body := f.buf.root()
@@ -377,6 +406,9 @@ var dynEnumNames = map[string]bool{
 // anything else Array[untyped]'s over its elements (an Array's own, else what its each yields, rbEnumAny). Each branch
 // compiles on its own; one that cannot (a Hash-only name on the Array side) raises NoMethodError if taken.
 func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr { //nolint:cyclop,gocognit // one case per form of call
+	if b, ok := block.(*parser.BlockNode); ok && !f.lenient() && f.uncaughtBreak(b) {
+		return f.dynBlockBreakCatch(b, func() expr { return f.dynEnumBlock(n, recv, name, args, block) })
+	}
 	f.c.dynEach = true
 	hashT := TClass{C: f.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}}
 	arrT := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
@@ -406,6 +438,8 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 			name = "__fold_pairs"
 		}
 		f.caseClause(head)
+		defer func(saved bool) { f.anyArm = saved }(f.anyArm)
+		f.anyArm = true
 		f.redeclareBlockLocals(block) // each arm is the block's body again, in another Go scope
 		if call, ok := n.(*parser.CallNode); ok {
 			if e := classOf(on.typ).lookup(name); e != nil && e.M.Iterator && e.M.Block != nil {
@@ -427,9 +461,16 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		if err != nil && f.c.env.ArmDebug && !f.probing() { // RUGAROO_ARM_DEBUG: why a receiver class of an untyped call raises NoMethodError
 			fmt.Fprintf(os.Stderr, "rugaroo: arm %s of %s does not compile: %s\n", cmp.Or(goRender(head), "default"), name, err.Error())
 		}
+		raise := noMethod(name, goExpr(r))
+		if err != nil && !f.lenient() && classOf(on.typ).lookup(name) != nil { // the program's own code: Ruby would run it
+			if head == nil {
+				panic(*err)
+			}
+			raise = goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: "+name+" on a "+classOf(on.typ).RubyName+" held untyped does not compile: "+err.Error())))))
+		}
 		f.arm(func() {
 			if err != nil {
-				f.assignTo(goExpr(tmp), f.coerce(n, expr{x: noMethod(name, goExpr(r)), typ: TVoid{}, noreturn: true}, TAny{})) // not a bare panic: were every arm one, what follows would be dead code to go vet
+				f.assignTo(goExpr(tmp), f.coerce(n, expr{x: raise, typ: TVoid{}, noreturn: true}, TAny{})) // not a bare panic: were every arm one, what follows would be dead code to go vet
 			} else if e := f.genMethodCall(n, on, name, args, block); isVoid(e.typ) || e.stmt {
 				f.emitExprStmt(n, e)
 			} else {
@@ -461,10 +502,18 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		t := TClass{C: o}
 		branch(f.c.goTypeX(t), expr{x: goExpr(r), typ: t})
 	}
+	elemsFn, elems := ast.Expr(ast.NewIdent("rbElemsAny")), goCall("rbElemsAny", "", goExpr(r))
+	if !f.lenient() {
+		elems = goCall("rbElemsFor", "", goExpr(r), strLit(name)) // the method the program called is the one nil lacks
+		elemsFn = lineLit("(o any) *Array[any]", retX(goCall("rbElemsFor", "", id("o"), strLit(name))))
+		if lazy := f.c.classes["Enumerator::Lazy"]; lazy != nil && lazy.lookup(name) != nil {
+			branch(goExpr("Enumerator_Lazy_Any"), expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: lazy, Args: []Type{TAny{}}}})
+		}
+	}
 	if viewEnumNames[name] {
-		branch(nil, expr{x: goCall("rbViewEnum", "", goExpr(r), ast.NewIdent("rbElemsAny")), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
+		branch(nil, expr{x: goCall("rbViewEnum", "", goExpr(r), elemsFn), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
 	} else {
-		branch(nil, expr{x: goCall("rbElemsAny", "", goExpr(r)), typ: arrT})
+		branch(nil, expr{x: elems, typ: arrT})
 	}
 	f.closeBlock()
 	if fetched {

@@ -3538,6 +3538,7 @@ func (g *typeGraph) setInInit(cls *Class, name string) bool {
 			}
 		}
 		walk(e.M.Node.Body)
+		found = found && !slices.Contains(g.c.skippedIvars(e.M.Owner), name)
 	}
 	g.inInit[key] = found
 	return found

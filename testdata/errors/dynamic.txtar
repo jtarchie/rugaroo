@@ -188,12 +188,6 @@ module Tag; end
 #: [T] (T) -> bool
 def tagged?(x) = x.is_a?(Tag)
 puts tagged?(1)
--- block_on_untyped.rb --
-# error: main.rb:5: blocks on untyped receivers are not supported
-# rbs_inline: enabled
-#: (untyped) -> untyped
-def ident(v) = v
-ident([1]).each { |x| puts x }
 -- block_with_computed_send.rb --
 # error: main.rb:4: a block with a computed send is not supported
 # rbs_inline: enabled
@@ -307,13 +301,6 @@ puts ident(B.new).fooBar
 # @dynamic
 #: (untyped) -> untyped
 def f(x) = x.foo
--- block_on_untyped_param_chain.rb --
-# error: main.rb:3: blocks on untyped receivers are not supported: parameter x of f is untyped
-def f(x)
-  x.each_with_index.sum { |y, i| i }
-end
-v = [1] #: untyped
-f(v)
 -- eval_top_level.rb --
 # error: main.rb:2: undefined method eval for Object: rugaroo compiles the program ahead of time
 puts eval("1 + 2")
@@ -323,10 +310,3 @@ class Calc
   def run = eval("1")
 end
 Calc.new.run
--- block_on_untyped_param.rb --
-# error: main.rb:3: blocks on untyped receivers are not supported: parameter x of f is untyped, as no call gives it one type; annotate it (`# @rbs x: T`)
-def f(x)
-  x.each { |y| p y }
-end
-v = [1] #: untyped
-f(v)

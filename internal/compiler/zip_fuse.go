@@ -79,7 +79,7 @@ func (f *fctx) noteZipChain(n *parser.CallNode) {
 // zipViewEnum is a noteZipChain-marked `xs.zip(ys)`'s twin.
 func (f *fctx) zipViewEnum(n parser.Node, e *entry, recvT Type, block parser.Node) *entry {
 	cn, ok := n.(*parser.CallNode)
-	if !ok || block != nil || e.M.Name != "zip" || e.M.File == nil || !e.M.File.isPrelude() {
+	if !ok || block != nil || f.inDynContainer || e.M.Name != "zip" || e.M.File == nil || !e.M.File.isPrelude() {
 		return nil
 	}
 	if _, ok := f.c.windowChain[cn]; !ok {

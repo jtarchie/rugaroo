@@ -452,6 +452,8 @@ type refineState struct {
 	sharedLits          map[litKey]bool             // the mixed literals built as Arrays (decision 656)
 	noIterArrays        bool                        // options.NoIterArrays
 	iterUsed            *bool                       // options.iterUsed
+	blocksAny           bool                        // options.BlocksAny
+	blocksAsked         *bool                       // options.blocksAsked
 	iterLits            map[litKey]bool             // those built so because something loops over them (decision 656)
 	sharedChanged       map[sharedPlace]bool        // the parameters whose Array, Hash or Set the program changes
 	setMerged           map[sharedPlace]bool        // the ones it calls merge on, which changes a Set
@@ -586,6 +588,7 @@ type passState struct {
 	NoFloatWiden   bool                // decision 652 off: the recompile after an error its typings may have made
 	NoSharedArrays bool                // decision 656 off: the recompile after an error its Arrays may have made
 	NoIterArrays   bool                // decision 656 off for the literals a loop reaches, as NoSharedArrays
+	BlocksAny      bool                // decision 669 on: the recompile after a block on an untyped receiver was refused
 	KeptOpen       map[string]bool     // ivars whose element type decision 658 found and code generation could not keep: untyped
 	Generic        map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
 	Instances      []string            // generic instances to create before link, by instKey (decision 308)
@@ -603,6 +606,7 @@ type options struct {
 	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 652)
 	sharedUsed    bool          // out: the last compile built a mixed literal as an Array (decision 656)
 	iterUsed      bool          // out: and one only a loop reaches
+	blocksAsked   bool          // out: the program's own code has a block on an untyped receiver, which was refused (decision 669)
 	keepTypings   bool          // a compile that may fail (compileUntypedEdits): it never gives up decisions 652 and 656 to succeed
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
 	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
@@ -940,7 +944,8 @@ func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, op
 }
 
 // compileRestarted compiles until no compile asks for another.
-func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
+func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) { //nolint:cyclop,gocognit // one step per kind of retry
+	var first error  // what stopped the compile before the one with blocks on untyped receivers
 	var shared error // what stopped the compile before the one with tuples, which says more than that one's error
 	for range maxInstanceRestarts {
 		opts.round, opts.InferDone, opts.openVetoed, opts.openUsed = false, false, nil, nil
@@ -988,7 +993,22 @@ func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, op
 			continue
 		}
 		if shared != nil && errors.As(err, &ce) {
-			return nil, shared
+			err = shared
+		}
+		if first != nil && errors.As(err, &ce) {
+			return nil, first
+		}
+		if opts.blocksAsked && !opts.BlocksAny && !opts.keepTypings && errors.As(err, &ce) && !ce.proof {
+			if opts.env.Timing {
+				fmt.Fprintf(os.Stderr, "rugaroo: compiling again with blocks on untyped receivers (decision 669): %v\n", err)
+			}
+			first, shared = err, nil
+			opts.BlocksAny, opts.NoFloatWiden, opts.NoIterArrays, opts.NoSharedArrays = true, false, false, false
+			opts.strReset()
+			continue
+		}
+		if shared != nil && errors.As(err, &ce) {
+			return nil, err
 		}
 		if !errors.Is(err, errNeedInstances) {
 			if opts.instRestarts > 0 && opts.env.Timing {
@@ -1431,6 +1451,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.noFloatWiden, c.floatWidened = opts.NoFloatWiden, &opts.floatWidened
 	c.noSharedArrays, c.sharedUsed = opts.NoSharedArrays, &opts.sharedUsed
 	c.noIterArrays, c.iterUsed = opts.NoIterArrays, &opts.iterUsed
+	c.blocksAny, c.blocksAsked = opts.BlocksAny, &opts.blocksAsked
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.NoNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()
 	c.srcCache, c.disk = opts.fileCache(), opts.disk

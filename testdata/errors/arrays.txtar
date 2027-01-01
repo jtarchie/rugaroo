@@ -162,14 +162,6 @@ pairs << [2, 3]
 # error: main.rb:3:
 nums = [1, 2] #: Array[Integer]
 puts nums.select { |n| n.to_s }.inspect
--- block_on_untyped.rb --
-# error: main.rb:3: blocks on untyped receivers are not supported
-u = [1] #: untyped
-u.each { |x| puts x }
--- block_on_optional_untyped.rb --
-# error: main.rb:3:
-u = [[1]] #: Array[untyped]
-u[0].each { |x| puts x }
 -- forwarded_block_passed_arity.rb --
 # error: main.rb:3: the forwarded block takes 2 values but 1 are passed
 #: () { (Integer, Integer) -> Integer } -> Array[Integer]
