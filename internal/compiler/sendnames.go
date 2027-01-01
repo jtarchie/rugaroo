@@ -994,6 +994,54 @@ func (s *sendNames) hash(n parser.Node, els []parser.Node) nval {
 	return nval{n: snOther, e: k}
 }
 
+// hashNew is `Hash.new { |h, k| h[k] = :"convert_#{k}" }` (kramdown's dispatcher): a Hash holding what the block stores
+// through its first parameter, and what the block answers, which `[]` may return without storing it.
+func (s *sendNames) hashNew(n, recvN parser.Node, args []parser.Node, block parser.Node) (nval, bool) {
+	cr, ok := recvN.(*parser.ConstantReadNode)
+	b, isBlock := block.(*parser.BlockNode)
+	if !ok || cr.Name != "Hash" || !isBlock || len(args) > 0 || s.ownHash() {
+		return nval{}, false
+	}
+	ps, plain := snBlockParams(b)
+	if !plain || len(ps) > 2 {
+		return nval{}, false
+	}
+	k := s.key(s.file, n)
+	c := s.find(k)
+	if !c.hash {
+		c.hash, s.changed = true, true
+	}
+	held := nval{n: snOther, e: k}
+	for i, p := range ps {
+		rp, ok := p.(*parser.RequiredParameterNode)
+		switch {
+		case !ok:
+			s.bindTop(p, "a destructured block parameter")
+		case i == 0:
+			s.flow(s.local(rp.Name), held)
+		default:
+			s.flow(s.local(rp.Name), s.topVal("a Hash key"))
+		}
+	}
+	acc, breaks := &nameSet{}, s.breaks // what its `next`s answer
+	s.breaks = false
+	s.blocks = append(s.blocks, acc)
+	v := s.ev(b.Body)
+	s.blocks = s.blocks[:len(s.blocks)-1]
+	s.store(k, snJoin(*acc, v.n))
+	s.escape(v)
+	if s.breaks {
+		s.store(k, snTop("a break's value"))
+	}
+	s.breaks = breaks
+	return held, true
+}
+
+// ownHash reports a program or gem class named Hash in some namespace, which a bare `Hash` there may be.
+func (s *sendNames) ownHash() bool {
+	return slices.ContainsFunc(s.c.classList, func(k *Class) bool { return strings.HasSuffix(k.RubyName, "::Hash") })
+}
+
 // interp: every combination when each part's names are known, else the literal text at its ends, else Top.
 func (s *sendNames) interp(n parser.Node, parts []parser.Node, kind uint8) nameSet {
 	combos := []string{""}
@@ -1770,6 +1818,9 @@ func (s *sendNames) callNamed(n parser.Node, recv nval, recvN parser.Node, name 
 			return nval{n: snLit(s.cur.name, 1)}
 		}
 	case "new", "exception":
+		if v, ok := s.hashNew(n, recvN, args, block); ok && name == "new" {
+			return v
+		}
 		vals := s.argList(args)
 		if !s.prelude { // a core library `new` passes on its own parameters; an Exception's initialize takes anything (index)
 			s.flowArgs(s.defs["initialize"], args, vals)

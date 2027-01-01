@@ -134,7 +134,10 @@ func (f *fctx) vetoOpenIvar(n parser.Node, e expr, to Type) {
 	if len(c.openTyped) == 0 || f.pass != 2 || f.probeDepth > 0 || f.discover || c.round || c.inDryRun || to == nil || isVoid(to) || isVoid(e.typ) || isNil(e.typ) {
 		return
 	}
-	if call, ok := unparen(n).(*parser.CallNode); ok && marshalCopy(call) != nil { // a copy no one else holds
+	if isMarshalCopy(n) { // a copy no one else holds
+		return
+	}
+	if s := f.openStore; s.reads && s.takes(n) { // concat reads what it is given and keeps the elements alone
 		return
 	}
 	from, want := stripOpt(e.typ), stripOpt(to)
@@ -246,6 +249,14 @@ func marshalCopy(n *parser.CallNode) parser.Node {
 	return nil
 }
 
+func isMarshalCopy(n parser.Node) bool {
+	if a, ok := n.(*assignedArg); ok {
+		n = a.Node
+	}
+	call, ok := unparen(n).(*parser.CallNode)
+	return ok && marshalCopy(call) != nil
+}
+
 // deepCopy is a gem's `Marshal.load(Marshal.dump(x))` of a container: x's type, as the graph has it. No one else holds
 // the copy, so taking its parts to that type shares nothing.
 func (f *fctx) deepCopy(n *parser.CallNode) (expr, bool) {
@@ -319,4 +330,65 @@ func (g *typeGraph) fieldCopy(recv Type, n *parser.CallNode, args []Type) Type {
 		return t
 	}
 	return tgUnknown
+}
+
+// openStore is a store into a list the graph typed from all its stores: what it converts, the graph has proven, though code
+// generation knows the value as untyped. So a trial compile does not hold the conversion against the typing. A conversion of
+// the list itself may copy one that Ruby shares, which vetoOpenIvar looks for in the final pass.
+type openStore struct {
+	vals  []parser.Node // the values stored
+	reads bool          // the call takes the elements out of the list it is given
+}
+
+func (s openStore) takes(n parser.Node) bool { return n != nil && slices.Contains(s.vals, n) }
+
+// openIvarStore is n, a write of iv.
+func (f *fctx) openIvarStore(n parser.Node, iv *Ivar) openStore {
+	if f.c.openTrying[iv] == nil {
+		return openStore{}
+	}
+	return openStore{vals: []parser.Node{n}}
+}
+
+// openCallStore is n, a call of a method that stores args in a list of type recv, where that list is such an ivar's, read as
+// `@list` or through its reader.
+func (f *fctx) openCallStore(n parser.Node, recv Type, name string, args []parser.Node) openStore {
+	call, ok := n.(*parser.CallNode)
+	if !ok || !f.lenient() {
+		return openStore{}
+	}
+	var ivar string
+	switch r := unparen(call.Receiver).(type) {
+	case *parser.InstanceVariableReadNode:
+		ivar = r.Name
+	case *parser.CallNode:
+		if r.Arguments == nil && r.Block == nil {
+			ivar = "@" + r.Name
+		}
+	}
+	reads := name == "concat" || name == "replace"
+	for iv, t := range f.c.openTrying {
+		if t != nil && iv.Name == ivar && typeEq(stripOpt(t), recv) {
+			return openStore{vals: args, reads: reads}
+		}
+	}
+	if reads && len(f.c.openTyped) > 0 {
+		return openStore{vals: args, reads: true}
+	}
+	return openStore{}
+}
+
+// openList reports the type of a list the graph typed from its stores.
+func (c *Compiler) openList(t Type) bool {
+	for _, o := range c.openTyped {
+		if typeEq(stripOpt(o), t) {
+			return true
+		}
+	}
+	for _, o := range c.openTrying {
+		if o != nil && typeEq(stripOpt(o), t) {
+			return true
+		}
+	}
+	return false
 }

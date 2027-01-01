@@ -775,6 +775,9 @@ func (f *fctx) noteWidenPending(n parser.Node, a expr, p Param) {
 	if f.adapter { // the slot's untyped elements, written after the bodies: no call of the program's
 		return
 	}
+	if c.openList(stripOpt(p.Type)) && (f.pass == 1 || isMarshalCopy(n)) { // `el.children = tmp`, tmp a `[]` whose elements pass 2 has; a deep copy, no one else's (decision 658)
+		return
+	}
 	if !f.lenient() {
 		f.widenUserContainer(n, a, p)
 		return

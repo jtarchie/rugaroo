@@ -27,6 +27,7 @@ type fctx struct {
 	untypedRows      int                           // f.closures of a gem's `Array.new(n) { row }` block whose rows are untyped elements (decision 420)
 	storageWrite     bool                          // discovery: the ivar write generating stores a value read out of a container (decision 392)
 	copying          *parser.CallNode              // the deep copy deepCopy is generating as the plain call
+	openStore        openStore                     // the store into a list decision 658 types that is generating
 	destructuring    bool                          // discovery: a multiple assignment's targets take fields of a container (decision 392)
 	aliasSrc         map[localKey]*parser.CallNode // a gem local holding an Array slot's String, which its bang edits write back (decision 331)
 	noStrIndexSet    bool                          // generating an untyped local's `[]=` as other receivers take it (genStringBang's fallback)
