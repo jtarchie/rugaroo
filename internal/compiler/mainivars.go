@@ -25,6 +25,7 @@ type ivarRead struct {
 	name string
 	loc  parser.Location
 
+	whole     bool // a whole `defined?(@x)`
 	inDefined bool // read inside a larger defined?: undefined, not nil, when nothing writes it
 }
 
@@ -38,13 +39,13 @@ type mainIvars struct {
 }
 
 // lowerMainIvars makes an `@x` whose self is main a program local named `@x`, typed by its writes as a local is (decision 362).
-// The nils it puts for a read inside a larger defined? are returned: that read is undefined (decision 362).
-func lowerMainIvars(root parser.Node) map[*parser.NilNode]bool {
-	prog, ok := root.(*parser.ProgramNode)
-	if !ok {
-		return nil
+// The nils it puts for a read inside a larger defined? are kept in unsetMainIvars: that read is undefined (decision 362).
+func (f *File) lowerMainIvars() {
+	prog := f.Root
+	if prog == nil {
+		return
 	}
-	unset := map[*parser.NilNode]bool{}
+	f.unsetMainIvars, f.mainNils, f.mainNilDefined = map[*parser.NilNode]bool{}, map[*parser.NilNode]string{}, map[*parser.NilNode]bool{}
 	// a write inside a block only would be a local of that block, unseen by a read elsewhere: those stay ivars
 	m := &mainIvars{dry: true, top: map[string]bool{}, any: map[string]bool{}}
 	m.walk(reflect.ValueOf(prog), 0)
@@ -54,8 +55,10 @@ func lowerMainIvars(root parser.Node) map[*parser.NilNode]bool {
 		if !m.any[r.name] {
 			nn := &parser.NilNode{Location: r.loc}
 			r.slot.Set(reflect.ValueOf(parser.Node(nn)))
+			f.mainNils[nn] = r.name
+			f.mainNilDefined[nn] = r.whole
 			if r.inDefined {
-				unset[nn] = true
+				f.unsetMainIvars[nn] = true
 			}
 		}
 	}
@@ -64,7 +67,6 @@ func lowerMainIvars(root parser.Node) map[*parser.NilNode]bool {
 			prog.Locals = append(prog.Locals, n)
 		}
 	}
-	return unset
 }
 
 func (m *mainIvars) write(name string) string {
@@ -116,7 +118,7 @@ func (m *mainIvars) visit(slot reflect.Value, depth uint32) {
 	}
 	if d, ok := n.(*parser.DefinedNode); ok && !m.dry {
 		if iv, ok := d.Value.(*parser.InstanceVariableReadNode); ok && (m.top[iv.Name] || !m.any[iv.Name]) { // defined?(@x): as the read, nil when nothing writes it
-			m.reads = append(m.reads, ivarRead{slot: slot, name: iv.Name, loc: d.Location})
+			m.reads = append(m.reads, ivarRead{slot: slot, name: iv.Name, loc: d.Location, whole: true})
 			d.Value = &parser.LocalVariableReadNode{Location: iv.Location, Name: iv.Name, Depth: depth}
 			return
 		}

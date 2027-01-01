@@ -147,7 +147,7 @@ func (o *opFacts) template(x *parser.CallNode) {
 
 // attr is `x.name op= v`: the reader and the writer, whose ivar is @name when it is an attr_accessor's.
 func (o *opFacts) attr(name string) {
-	o.calls[name], o.calls[name+"="], o.writes["@"+name] = true, true, true
+	o.calls[name], o.calls[name+"="], o.writes[attrIvar(name)] = true, true, true
 	o.hoists, o.state = true, true
 }
 
@@ -167,7 +167,7 @@ func (o *opFacts) call(x *parser.CallNode) {
 		o.index[v.Name] = true
 	}
 	if attr, ok := strings.CutSuffix(x.Name, "="); ok && x.Name != "[]=" && x.Name != "===" {
-		o.writes["@"+attr] = true
+		o.writes[attrIvar(attr)] = true
 	}
 	switch x.Name {
 	case "send", "__send__", "public_send", "instance_eval", "instance_exec":

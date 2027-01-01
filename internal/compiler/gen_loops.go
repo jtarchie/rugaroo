@@ -234,7 +234,7 @@ func (f *fctx) writesKey(n parser.Node, key string) bool {
 	}
 	name := strings.TrimPrefix(key, "ivar:")
 	if attr, ok := strings.CutPrefix(key, "attr:"); ok {
-		name = "@" + attr
+		name = attrIvar(attr)
 	}
 	return anyNode(n, func(x parser.Node) bool {
 		if use, write := ivarUse(x); write {

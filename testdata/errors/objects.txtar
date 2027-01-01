@@ -239,10 +239,19 @@ module Counting
   def count = @count
 end
 -- ivar_in_top_level_def.rb --
-# error: main.rb:3: instance variables are only supported in struct classes
-@x = 1 # main's own, a program local (decision 362); a top-level def's self is any object
+# error: main.rb:4: instance variables are only supported in struct classes and modules; `peek` cannot keep main's: the class or module on line 5 calls it
+# in Ruby @x is then the Caller's own, not main's (decision 667)
+@x = 1
 def peek = @x
-p peek
+class Caller
+  def go = peek
+end
+p Caller.new.go
+-- ivar_in_top_level_def_self.rb --
+# error: main.rb:3: instance variables are only supported in struct classes and modules; `me` cannot keep main's: it uses `self`, main itself
+@x = 1
+def me = [@x, self]
+p me.size
 -- ivar_in_primitive_class.rb --
 # error: main.rb:4: instance variables are only supported in struct classes
 class String
@@ -1413,18 +1422,6 @@ end
     end
   end
 end
--- toplevel_ivar_in_block.rb --
-# error: main.rb:9: instance variables are only supported in struct classes
-# a top-level ivar written inside a block crashed the compiler (a nil class in findIvar; ruby/spec's core/kernel/proc_spec.rb)
-def ivar_run_it
-  yield
-end
-
-@reached = nil
-ivar_run_it do
-  @reached = true
-end
-p @reached
 -- include_result_is_module.rb --
 # warning: main.rb:10: dynamic call: new on Module
 # Module#include is typed Module, not self (decision 506): a call on its result that needs the class is a dynamic call, with this warning

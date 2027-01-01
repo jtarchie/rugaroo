@@ -306,6 +306,9 @@ func (c *Compiler) erbParse(ctx context.Context, f *File, n *parser.CallNode, tp
 	if err != nil {
 		c.errorf(f, n, "ERB template: %v", err)
 	}
+	if mainSelf {
+		c.lowerTopSnippet(snippet)
+	}
 	if c.erbEnd == nil {
 		c.erbEnd = map[*File]int{}
 		c.erbHosts = map[*File]*File{}

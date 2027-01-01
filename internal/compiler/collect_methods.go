@@ -517,7 +517,12 @@ func (c *Compiler) addAttrs(f *File, cls *Class, n *parser.CallNode, args []pars
 // addModuleAttr declares a module's attr_* as the defs it stands for (`def x = @x`, `def x=(v) = @x = v`): a
 // module's ivars live in its M_Ivars field (decision 147), not a struct an accessor method could be promoted from.
 func (c *Compiler) addModuleAttr(f *File, cls *Class, n *parser.CallNode, kind attrKind, name string, at rbs.Type, private bool, scope []*Class) {
-	loc, iv := n.Location, "@"+name
+	c.addIvarAttr(f, cls, n, kind, name, "@"+name, at, private, scope)
+}
+
+// addIvarAttr is addModuleAttr for an ivar iv the attribute is not named for.
+func (c *Compiler) addIvarAttr(f *File, cls *Class, n *parser.CallNode, kind attrKind, name, iv string, at rbs.Type, private bool, scope []*Class) {
+	loc := n.Location
 	def := func(dname string, params *parser.ParametersNode, locals []string, body parser.Node, sig *rbs.MethodType) {
 		c.addDef(f, cls, &parser.DefNode{Location: loc, Name: dname, NameLoc: loc, DefKeywordLoc: loc, Parameters: params, Locals: locals,
 			Body: &parser.StatementsNode{Location: loc, Body: []parser.Node{body}}}, private, scope)
