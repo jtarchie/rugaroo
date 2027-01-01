@@ -231,7 +231,7 @@ func (s *sharedArrays) call(file *File, scope parser.Node, v *parser.CallNode, a
 	if v.Name == "merge" {
 		s.merges = append(s.merges, at(v.Receiver))
 	}
-	if v.Block != nil && sharedLoops[v.Name] {
+	if _, lit := unparen(v.Receiver).(*parser.ArrayNode); !lit && v.Block != nil && sharedLoops[v.Name] { // a literal looped over where it is written has its own form (genTupleIterCall)
 		e := at(v.Receiver)
 		e.own = true
 		s.iters = append(s.iters, e)
