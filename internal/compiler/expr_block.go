@@ -1134,9 +1134,16 @@ func (f *fctx) coreEachWanted(m *Method, t tail) bool {
 		return false
 	}
 	if t.typ != nil {
-		return !isVoid(t.typ)
+		return !isVoid(t.typ) && !f.eachUnread(t)
 	}
 	return t.kind == tailReturn && f.m != nil && f.c.callValueUsed(f.m.Name, false)
+}
+
+// eachUnread is such a tail of a def whose value no caller uses, once the def has its type: inference took the each for nil,
+// so the T? is what the def's other returns answer (`return enum_for(:m) unless block_given?`; decision 668).
+func (f *fctx) eachUnread(t tail) bool {
+	ends := t.kind == tailReturn || t.kind == tailAssign && f.begins > 0 && t.target == f.retVar // or the body of a def with a rescue or ensure
+	return ends && isOpt(t.typ) && f.closures == 0 && f.m != nil && f.m.inferRet && !f.lenient() && !f.c.callValueUsed(f.m.Name, false)
 }
 
 // genIterCall emits `for ... range recv.Each(...) { body }` for iterator
@@ -1177,7 +1184,7 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	e = f.iterTwin(n, e, recvT, probed)
 	// a gem's `xs.each(&blk)` as a value is xs, as MRI's each returns its receiver (decision 172)
 	selfValue := t.kind != tailNone && (eachReturnsSelf[n.Name] || coreEach(e.M)) && (f.lenient() || f.coreEachWanted(e.M, t))
-	if !selfValue && t.kind != tailNone && t.typ != nil && !isVoid(t.typ) && (!isAny(t.typ) || n.Name != "loop" || !kernelRecv(n)) && !f.lenient() && !f.valuedLoop(n) { // loopRescue's begin: a loop that ends without StopIteration was broken out of, nil
+	if !selfValue && t.kind != tailNone && t.typ != nil && !isVoid(t.typ) && (!isAny(t.typ) || n.Name != "loop" || !kernelRecv(n)) && !f.lenient() && !f.valuedLoop(n) && (!coreEach(e.M) || !f.eachUnread(t)) { // loopRescue's begin: a loop that ends without StopIteration was broken out of, nil
 		f.errorf(n, "the value of an iterator call (%s) cannot be used", n.Name) // gem code: nil, a broken-out loop's (decision 233)
 	}
 	recv := f.iterRecv(n)
