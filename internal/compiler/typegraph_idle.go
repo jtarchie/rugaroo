@@ -15,7 +15,7 @@ func (g *typeGraph) idleArgs(m, callee *Method, n *parser.CallNode, args []Type)
 	var idle []bool
 	for i, a := range nodes {
 		r, ok := a.(*parser.LocalVariableReadNode)
-		if !ok || !g.idleParam(m, r.Name) || i < len(callee.Params) && callee.Params[i].Default != nil {
+		if !ok || !g.idleParam(m, r.Name) || g.defaulted(callee, i) {
 			continue
 		}
 		if idle == nil {
@@ -33,6 +33,20 @@ func (g *typeGraph) idleParam(m *Method, name string) bool {
 		if p.Name == name {
 			return p.Pending != "" && !p.Rest && !p.Keyword && g.param(p.Pending, true) == nil &&
 				g.read(dynSlot(p.Pending)) == nil && g.read(weakSlot(p.Pending)) == nil
+		}
+	}
+	return false
+}
+
+// defaulted reports that parameter i of m has a default, in m or in a definition that overrides it: they share one type.
+func (g *typeGraph) defaulted(m *Method, i int) bool {
+	has := func(d *Method) bool { return i < len(d.Params) && d.Params[i].Default != nil }
+	if has(m) || m.Owner == nil {
+		return has(m)
+	}
+	for _, k := range g.c.inheritors(m.Owner) {
+		if e := k.lookup(m.Name); e != nil && has(e.M) {
+			return true
 		}
 	}
 	return false

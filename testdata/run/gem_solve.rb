@@ -54,6 +54,8 @@ p sf.scan, sf.parse(SolveForward::Buffer.new("hello")).upcase
 sf_keys = [1, "ell", /l+/, 1..2, 9, "z"]
 p sf_keys.map { |k| SolveForward::Buffer.new("hello").at(k) }
 p sf.notify(%w[on word].join("_").to_sym, 3), sf.own? # a default is not what a callback passes on
+sf_matcher = SolveForward::Matcher.new
+p sf_matcher.notify(%w[on mark].join("_").to_sym, 3), sf_matcher.mine?
 
 # A base class calling what only its subclasses define (decision 660).
 require "solve_below"
