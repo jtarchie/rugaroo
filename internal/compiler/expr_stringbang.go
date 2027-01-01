@@ -481,12 +481,33 @@ func (f *fctx) strObjBang(n *parser.CallNode) (expr, bool) {
 		t = f.chainType(recv)
 	}
 	cls := classOf(t)
+	if v, ok := t.(TVar); ok && v.Name == "Self" { // in a class with subclasses
+		cls = f.owner
+	}
 	if !f.c.isStrObj(cls) || isOpt(t) || cls.lookup(n.Name) != nil {
 		return expr{}, false
 	}
 	if recv == nil {
 		recv = &parser.SelfNode{Location: n.Location}
 	}
+	return f.strObjEditOf(n, recv, t), true
+}
+
+// strObjSuper is `super` in a String subclass's own `sub!` or another edit: String's, of the object itself.
+func (f *fctx) strObjSuper(n parser.Node, args []parser.Node) (expr, bool) {
+	if !strEditName(f.c, f.m.Name) || !f.c.isStrObj(f.owner) {
+		return expr{}, false
+	}
+	loc := n.GetLocation()
+	edit := &parser.CallNode{Location: loc, Name: f.m.Name, Receiver: &parser.SelfNode{Location: loc}, Block: superBlockNode(n)}
+	if len(args) > 0 {
+		edit.Arguments = &parser.ArgumentsNode{Location: loc, Arguments: args}
+	}
+	return f.strObjEditOf(edit, edit.Receiver, f.selfType), true
+}
+
+// strObjEditOf is the edit n of recv, a String subclass's object typed t.
+func (f *fctx) strObjEditOf(n *parser.CallNode, recv parser.Node, t Type) expr {
 	at, obj := f.newTmp(), f.newTmp()
 	f.define(goExpr(at), nodeOf(f.genExpr(recv, nil)))
 	f.define(goExpr(obj), &ast.TypeAssertExpr{X: goCall("any", "", id(at)), Type: id("rbStrObj")})
@@ -495,17 +516,17 @@ func (f *fctx) strObjBang(n *parser.CallNode) (expr, bool) {
 		f.errorf(n, "%s on a String subclass is not supported with these arguments", n.Name)
 	}
 	if n.Name == "slice!" {
-		return expr{x: r, typ: TAny{}}, true
+		return expr{x: r, typ: TAny{}}
 	}
 	self := expr{x: id(at), typ: t}
 	if !strings.HasSuffix(n.Name, "!") {
-		return self, true
+		return self
 	}
 	opt := TOpt{Elem: t}
 	res := f.newTmp()
 	f.varDecl(res, f.c.goType(opt), nil)
 	f.emitTree(ifThen(nil, binX(r, token.NEQ, leaf("nil")), &ast.AssignStmt{Lhs: []ast.Expr{id(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(n, self, opt)}}))
-	return expr{x: id(res), typ: opt}, true
+	return expr{x: id(res), typ: opt}
 }
 
 // strEditName reports a String method that edits its receiver.

@@ -1373,11 +1373,21 @@ func (f *fctx) resolveIter(n *parser.CallNode, recvT Type) *entry {
 			return z
 		}
 	}
+	if c, ok := recvT.(TClass); ok && e != nil && e.M.Iterator && e.M.File.isPrelude() && !e.M.hasKeywords() && len(callArgs(n)) > len(e.M.Params) && !slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Rest }) {
+		if z := c.C.lookup("__" + overloadBase(n.Name) + "_" + strconv.Itoa(len(callArgs(n)))); z != nil && z.M.Iterator { // `"a".upto("e", true) { }`
+			return z
+		}
+	}
 	if e == nil && n.Receiver == nil && f.owner != nil && f.owner.IsModule && f.lenient() {
 		e = f.c.classes["Object"].lookup(n.Name)
 	}
 	if e != nil && e.M.Block == nil {
 		if b := f.resolve(recvT, "__"+overloadBase(n.Name)+"_block"); b != nil && b.M.Iterator { // `xs.zip(ys) { }` (decision 389)
+			if c, ok := recvT.(TClass); ok {
+				if r := manyTwin(e.M, c.C, callArgs(n), true); r != nil { // `xs.zip(ys, zs) { }`
+					return r
+				}
+			}
 			return b
 		}
 	}
@@ -1646,6 +1656,12 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 	yields := substAll(m.Block.Params, env)
 	call := f.callX(e, recv, codes, env)
 	zipOpen := ""
+	if m.Name == "__zip_2_block" { // zip's [E, U?, V?]
+		p := m.Block.Params[0].(TTuple) //nolint:forcetypeassert // the prelude's signature
+		if u, v := zipOpener(p.Elems[1], env), zipOpener(p.Elems[2], env); u != "rbSame" || v != "rbSame" {
+			call = callOf(id("rbZip2AsSeq"), call, id(u), id(v))
+		}
+	}
 	if len(m.Block.Params) == 1 { // zip's `{ ([E, U?]) -> void }`: generic Go yields Tuple2[E, *U] (decision 396)
 		if p, ok := m.Block.Params[0].(TTuple); ok && len(p.Elems) == 2 && !isOpt(p.Elems[0]) {
 			switch zipOpener(p.Elems[1], env) {

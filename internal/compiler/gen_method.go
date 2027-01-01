@@ -382,6 +382,9 @@ func (c *Compiler) emitTopDef1(m *Method) {
 // 12) is labelled as the public method it stands in for.
 func (c *Compiler) frameLabel(m *Method) string {
 	owner, name := m.Owner, shownName(m)
+	if owner == nil { // a top-level def
+		return m.String()
+	}
 	if m.File.isPrelude() && strings.HasPrefix(name, "__") {
 		// the longest public prefix: `__each_with_index_enum` is each_with_index's helper, not each's. Map order
 		// used to pick, so the label table (and the Go build cache key of every program that reads it) varied per run.

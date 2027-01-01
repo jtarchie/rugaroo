@@ -89,12 +89,13 @@ class Tempfile < DelegateClass(File)
   end
 
   # Reopen a closed Tempfile read-write on the same path.
-  #: (*untyped) -> untyped
-  def open(*)
+  #: () -> File
+  def open
+    __frozen_guard
     @file.close
     @file = File.open(@file.path, "r+")
     __setobj__(@file)
-    nil
+    @file
   end
 
   # An open file asks the descriptor, a closed one the path: so unlinked-but-open still answers.

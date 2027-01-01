@@ -3674,4 +3674,34 @@ module StringTests
       assert_equal "heLLo", x
     end
   end
+
+  class UptoExclusiveTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(v) = v
+
+    def test_enumerator
+      assert_equal %w[a b c d], "a".upto("e", true).to_a
+      assert_equal %w[a b c d e], "a".upto("e", false).to_a
+      assert_equal [], "a".upto("a", true).to_a
+      assert_equal ["a"], "a".upto("a").to_a
+      assert_equal %w[9 10], "9".upto("11", true).to_a
+      assert_equal [], "b".upto("a", true).to_a
+      assert_equal %w[a b], u("a").upto("c", true).to_a
+      assert_equal %w[a b c], u("a").upto("c").to_a
+      assert_equal ['#<Enumerator: "a":upto("c", true)>', '#<Enumerator: "a":upto("c")>'], ["a".upto("c", true).inspect, "a".upto("c").inspect]
+    end
+
+    def test_block
+      seen = [] #: Array[String]
+      "a".upto("d", true) { |s| seen << s }
+      "x".upto("z", false) { |s| seen << s }
+      "a".upto("e", true) do |s|
+        next if s == "b"
+        break if s == "d"
+
+        seen << s
+      end
+      assert_equal %w[a b c x y z a c], seen
+    end
+  end
 end

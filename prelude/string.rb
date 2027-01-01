@@ -1291,6 +1291,27 @@ class String < Object
     end
   end
 
+  # upto's exclusive form stops before last, which two numbers reach by value ("9".upto("011", true)).
+  #: (String, untyped) { (String) -> void } -> void
+  def __upto_2(last, exclusive)
+    numbers = __digits? && last.__digits?
+    upto(last) do |s|
+      return if exclusive && (s == last || numbers && s.to_i == last.to_i)
+
+      yield s
+    end
+  end
+
+  # exclusive is a rest for its inspect, which shows it only when given.
+  #: (String, *untyped) -> Enumerator[String]
+  def __upto_enum(last, *exclusive) = %x{
+    rbArity(1+len(rest_), 1, 2)
+    if len(rest_) == 0 {
+      return rbEnumOf(self.Upto(last), any(self), "upto("+string(rbInspect(last))+")", nil, nil)
+    }
+    return rbEnumOf(self.__Upto2(last, rest_[0]), any(self), "upto("+string(rbInspect(last))+", "+string(rbInspect(rest_[0]))+")", nil, nil)
+  }
+
   #: () -> bool
   def __digits? = %x{ Boolean(self != "" && strings.Trim(string(self), "0123456789") == "") }
 

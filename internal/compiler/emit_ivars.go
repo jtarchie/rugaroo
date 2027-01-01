@@ -190,7 +190,7 @@ func (c *Compiler) emitDup(cls *Class) {
 		case cls.family:
 			held = containerLit(cls, func(top *Class) ast.Expr {
 				if e := top.Super.lookup("dup"); !top.Super.mutable() { // a String copies as a Go value (decision 632)
-					return base
+					return valueCopy(top.Super, base)
 				} else if e.Owner != top.Super { // a StringIO or Time has only Object's dup, a copy of its fields
 					return &ast.StarExpr{X: base}
 				}
@@ -223,11 +223,19 @@ func (c *Compiler) emitDup(cls *Class) {
 	c.decl(c.funcOf("(self *"+recv+")", "_Dup", "", "", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
 }
 
+// valueCopy is base's own copy: of a String, its bytes, whose address carries its frozen state.
+func valueCopy(cls *Class, base ast.Expr) ast.Expr {
+	if cls.RubyName == "String" {
+		return goCall("rbStrClone", "", base)
+	}
+	return base
+}
+
 // emitStrState is a String subclass's frozen state, kept by its own copy of the String's bytes (a literal's count as frozen), and
 // its copy, an unfrozen object of its class.
 func (c *Compiler) emitStrState(cls *Class) {
 	recv := "(self *" + cls.Name + ")"
-	held := selX(ast.NewIdent("self"), superField(cls.Super))
+	held := selX(ast.NewIdent("self"), superField(c.classes["String"])) // a family's topmost class has it
 	own := func(name string, freeze string) ast.Expr {
 		return goCall(name, "", goCall("string", "", held), ast.NewIdent(freeze))
 	}
@@ -239,6 +247,9 @@ func (c *Compiler) emitStrState(cls *Class) {
 	c.decl(c.funcOf(recv, "rbStrSet", "", "s String", "",
 		ifThen(nil, goCall("rbStrOwnFrozen", "", held), exprS(goCall("rbFrozenErr", "", id("self")))),
 		&ast.AssignStmt{Lhs: []ast.Expr{held}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbStrClone", "", id("s"))}}), false, "")
+	if cls.family { // emitDup's
+		return
+	}
 	dup := ast.NewIdent("dup")
 	c.decl(c.funcOf(recv, "_Dup", "", "", "any", define(xs(dup), &ast.StarExpr{X: ast.NewIdent("self")}),
 		&ast.AssignStmt{Lhs: []ast.Expr{selX(dup, superField(cls.Super))}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbStrClone", "", held)}},

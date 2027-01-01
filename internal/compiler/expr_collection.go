@@ -62,7 +62,7 @@ func (f *fctx) genSplatArray(n *parser.ArrayNode, elemT, hint Type) expr {
 // splatToArray is `*x` of a non-Array inside an Array literal (decision 241): Ruby spreads x.to_a when x answers
 // to_a (a tuple, MatchData, Hash, Range), nothing for nil, and x itself otherwise (`[*"a"]` is `["a"]`).
 func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
-	if isAny(e.typ) && f.lenient() { // `tags = [*tags]` of an untyped tags: spread as MRI would at run time
+	if isAny(e.typ) { // `tags = [*tags]` of an untyped tags: spread as MRI would at run time
 		return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", xOf(e))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 	}
 	spread := func(v expr) expr {
