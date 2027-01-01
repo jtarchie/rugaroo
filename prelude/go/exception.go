@@ -112,6 +112,9 @@ func (s *rbErrinfoHeld) end() {
 	}
 }
 
+// rbErrinfoThread is rbErrinfoSwap where the program keeps $!.
+func rbErrinfoThread(p *any) *any { return rbCurrentThread().errinfo.Swap(p) }
+
 // rbErrinfoExit is deferred by main: what ends the program is $! in the at_exit handlers.
 func rbErrinfoExit() {
 	if r := recover(); r != nil {

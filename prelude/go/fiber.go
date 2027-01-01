@@ -64,20 +64,19 @@ func (f *Fiber) resume(args []any) any {
 		panic(NewFiberError(Ref(String("attempt to resume a resuming fiber"))))
 	}
 	if f.state == rbFiberCreated {
-		f.thread = rbCurrentThread()
 		parent := rbGoID()
 		rbSpawned.Store(true)
 		f.next, f.stop = iter.Pull(func(yield func(any) bool) { f.run(parent, yield) })
 	}
 	f.state = rbFiberResumed
 	f.arg = rbFiberPack(args)
-	held := f.thread.errinfo.Load()
-	if held != f.errinfo {
-		f.thread.errinfo.Store(f.errinfo) // $! is the fiber's own: one that yields inside a rescue keeps it (decision 103)
+	var held *any
+	if rbErrinfoSwap != nil { // $! is the fiber's own: one that yields inside a rescue keeps it (decision 103)
+		held = rbErrinfoSwap(f.errinfo)
 	}
 	v, ok := f.next()
-	if f.errinfo = f.thread.errinfo.Load(); held != f.errinfo {
-		f.thread.errinfo.Store(held)
+	if rbErrinfoSwap != nil {
+		f.errinfo = rbErrinfoSwap(held)
 	}
 	if !ok {
 		f.state = rbFiberDead

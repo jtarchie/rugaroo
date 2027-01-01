@@ -2726,3 +2726,7 @@ func rbSlotShared(r any) bool {
 
 // rbMtTraceDepth is how many assert_raises blocks are running, across threads (minitest.go).
 var rbMtTraceDepth atomic.Int64
+
+// rbErrinfoSwap makes p the thread's $! and answers the one before, for what has a $! of its own (a Fiber). main sets it
+// in a program that reads $! outside a rescue clause (decision 103): naming Thread here would keep it in every other.
+var rbErrinfoSwap func(p *any) *any

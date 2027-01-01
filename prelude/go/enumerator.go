@@ -29,8 +29,7 @@ type Enumerator_Select_Any interface {
 // rbExt is an enumerator's external iteration (next/peek/rewind): iter.Pull over its sequence, started on the first next. A pull never finished nor rewound leaves its coroutine parked until exit (decision 140).
 type rbExt[E comparable] struct {
 	pull    func() (E, bool)
-	thread  *Thread // the one that started it, as MRI's fiber
-	errinfo *any    // its own $!, as a Fiber's (decision 103)
+	errinfo *any // its own $!, as a Fiber's (decision 103)
 	stop    func()
 	peeked  bool
 	val     E
@@ -45,7 +44,7 @@ func (x *rbExt[E]) fill(seq func(func(E) bool), result func() any) {
 	if !x.done {
 		if !x.started {
 			x.pull, x.stop = iter.Pull(iter.Seq[E](seq))
-			x.started, x.thread = true, rbCurrentThread()
+			x.started = true
 		}
 		v, ok := x.step()
 		if ok {
@@ -59,18 +58,11 @@ func (x *rbExt[E]) fill(seq func(func(E) bool), result func() any) {
 
 // step is one pull, with $! the enumerator's own while it runs.
 func (x *rbExt[E]) step() (E, bool) {
-	held := x.thread.errinfo.Load()
-	if held != x.errinfo {
-		x.thread.errinfo.Store(x.errinfo)
+	if rbErrinfoSwap != nil {
+		held := rbErrinfoSwap(x.errinfo)
+		defer func() { x.errinfo = rbErrinfoSwap(held) }() // what the block raises comes out of the pull
 	}
-	defer x.stepped(held) // what the block raises comes out of the pull
 	return x.pull()
-}
-
-func (x *rbExt[E]) stepped(held *any) {
-	if x.errinfo = x.thread.errinfo.Load(); held != x.errinfo {
-		x.thread.errinfo.Store(held)
-	}
 }
 
 func (x *rbExt[E]) next(seq func(func(E) bool), result func() any) E {
