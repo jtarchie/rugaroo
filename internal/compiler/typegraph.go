@@ -171,6 +171,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	inf.NilIvars = g.nilIvars()
 	inf.DeadWriters = g.deadWriters()
 	inf.OverrideRets = g.overrideRets()
+	inf.Rets = g.ownRets()
 	blocks := g.fillBlocks(inf)
 	if g.seen != nil {
 		g.seen.slots = map[string]Type{}
@@ -893,6 +894,9 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 				return TClass{C: g.c.classes["Array"], Args: []Type{joinAllUnion(ts)}}
 			}
 			return tt
+		}
+		if g.c.pairLiteral(m.File, n, ts) {
+			return TTuple{Elems: slices.Clone(ts)}
 		}
 		if slices.ContainsFunc(ts, func(t Type) bool { return t == nil || isUnknown(t) }) {
 			if !g.resolved && len(ts) >= 2 && len(ts) <= 3 && !slices.ContainsFunc(n.Elements, isSplat) {
@@ -2241,6 +2245,25 @@ func (g *typeGraph) overriders(cls *Class, name string, from *Class) []*Method {
 	return out
 }
 
+// ownRets are the settled, fully typed returns of the program's own unannotated methods, for inferRecursive.
+func (g *typeGraph) ownRets() typeMap[string] {
+	var out typeMap[string]
+	for _, m := range g.methods {
+		if !m.inferRet || m.File == nil || !g.c.userFile(m.File) {
+			continue
+		}
+		t := g.read(retSlot(m))
+		if t == nil || !complete(t) || holdsAny(t) || isNil(t) {
+			continue
+		}
+		if out == nil {
+			out = typeMap[string]{}
+		}
+		out[walkKey(m)] = t
+	}
+	return out
+}
+
 type mixedKey struct {
 	mod  *Class
 	name string
@@ -3494,6 +3517,11 @@ func (g *typeGraph) declaredIvar(cls *Class, name string) Type {
 	}
 	if t, ok := untypedOver(ivt, s, true, false); ok && !holdsUnknown(s) { // discovery's Array[Integer] from `c ? [2, 5] : list` read the untyped rest param as not yet known (decision 536)
 		return t
+	}
+	if isOpt(ivt) && g.c.userFile(cls.File) && g.c.ivarInitFirst[ivarKey{iv.Owner, name}] && !g.c.nilIvars[ivarKey{iv.Owner, name}] {
+		// discovery read @x before initialize's `@x = x` typed it, as x was not typed yet: nothing stored nil. Left T?,
+		// it went round for good: `Num.new(v)` gave initialize the T? it read back (decision 629). A nil the graph sees joins in.
+		ivt = stripOpt(ivt)
 	}
 	if s == nil || holdsAny(s) || holdsUnknown(s) {
 		return ivt

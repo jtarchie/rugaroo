@@ -31,6 +31,7 @@ var notCached = map[string]string{
 	"options.floatWidened":  "out",
 	"options.sharedUsed":    "out",
 	"options.iterUsed":      "out",
+	"options.nilStopped":    "out",
 	"options.blocksAsked":   "out",
 	"options.openUsed":      "out",
 	"options.openVetoed":    "out",

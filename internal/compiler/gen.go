@@ -90,6 +90,7 @@ type fctx struct {
 	nilReads         map[localKey]bool        // locals the first pass read while they held only nil (#309)
 	nilFlows         [][2]localKey            // of those reads, the ones a loop or a multiple assignment stored: the local read, the local written
 	laterTyped       map[localKey]Type        // and what they were given further on: a loop's next turn reads that
+	laterHeld        bool                     // a first pass failed on such a read, so those locals hold that type from their nil on: a check narrows it
 	openArgs         map[int]localKey         // an open literal passed as a memo (`each_with_object({})`): its offset -> the block param it binds (decision 344)
 	convs            map[int]bool             // pass 1's rbAs/OptOf conversion sites, by offset
 	nilDefer         *nilDeferral             // the nil sites the local typings analyze kept are checked at (decision 440)
@@ -721,6 +722,9 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 		f.emitExprStmt(n, e)
 	case tailReturn:
 		if t.typ == nil {
+			if t.types == f.retTypes {
+				e.typ = f.emptyRet(n, e.typ)
+			}
 			t.recordFrom(n, e.typ)
 			f.discardStmt(nodeOf(e))
 			return
@@ -1208,7 +1212,11 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		hasVal = true
 	}
 	if f.retTypes != nil && f.closures == 0 {
-		*f.retTypes = append(*f.retTypes, e.typ)
+		t := e.typ
+		if hasVal && len(n.Arguments.Arguments) == 1 {
+			t = f.emptyRet(n.Arguments.Arguments[0], t)
+		}
+		*f.retTypes = append(*f.retTypes, t)
 	}
 	if f.iterator || isVoid(f.ret) || f.ret == nil {
 		if hasVal {

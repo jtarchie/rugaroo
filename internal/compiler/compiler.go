@@ -191,6 +191,7 @@ type Compiler struct {
 	runSites              map[*parser.CallNode]*runSite           // Class.new calls whose superclass is known when they run (decision 616)
 	unnamedAnon           map[*parser.CallNode]bool               // Class.new literals no constant names: they run inherited where evaluated
 	anonRun               *[]parser.Node                          // collecting a Class.new block inside a method: its statements that run per evaluation (decision 259)
+	ivarInitFirst         map[ivarKey]bool                        // owner#@x an initialize assigned, before any read of it, a value not known yet: its T? is not evidence of nil (decision 629)
 	ivarReadFirst         map[ivarKey]bool                        // owner#@x read before any assignment typed it, in discovery: declared T?
 	initWrites            map[*Class]*initWrites                  // what each class's construction settles before other methods run (decision 394)
 	interpOnly            map[pendingKey]bool                     // a gem parameter its body only interpolates: any value does (decision 330)
@@ -451,6 +452,8 @@ type refineState struct {
 	sharedUsed          *bool                       // options.sharedUsed
 	sharedLits          map[litKey]bool             // the mixed literals built as Arrays (decision 656)
 	noIterArrays        bool                        // options.NoIterArrays
+	pairRows            bool                        // options.PairRows
+	pairLits            map[litKey]bool             // the literals of one element type it makes tuples (findPairLits)
 	iterUsed            *bool                       // options.iterUsed
 	blocksAny           bool                        // options.BlocksAny
 	blocksAsked         *bool                       // options.blocksAsked
@@ -587,6 +590,7 @@ type passState struct {
 	NoNilDefer     bool                // decision 440 off: the recompile after a nil error its dry runs did not see
 	NoFloatWiden   bool                // decision 652 off: the recompile after an error its typings may have made
 	NoSharedArrays bool                // decision 656 off: the recompile after an error its Arrays may have made
+	PairRows       bool                // the recompile after a nil error: literals read as a fixed number of fields are tuples (decision 629)
 	NoIterArrays   bool                // decision 656 off for the literals a loop reaches, as NoSharedArrays
 	BlocksAny      bool                // decision 669 on: the recompile after a block on an untyped receiver was refused
 	KeptOpen       map[string]bool     // ivars whose element type decision 658 found and code generation could not keep: untyped
@@ -606,6 +610,7 @@ type options struct {
 	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 652)
 	sharedUsed    bool          // out: the last compile built a mixed literal as an Array (decision 656)
 	iterUsed      bool          // out: and one only a loop reaches
+	nilStopped    bool          // out: a compile, maybe one before a retry, stopped at decision 20's error (compilePairs)
 	blocksAsked   bool          // out: the program's own code has a block on an untyped receiver, which was refused (decision 669)
 	keepTypings   bool          // a compile that may fail (compileUntypedEdits): it never gives up decisions 652 and 656 to succeed
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
@@ -687,6 +692,8 @@ type SkippedTest struct {
 	Line   int    `json:"line"`
 	Name   string `json:"name"`   // the Go method's Ruby name: test_0001_desc for an `it`
 	Reason string `json:"reason"` // the compile error, without its file:line
+
+	nilVeto bool // the error was decision 20's (compilePairs)
 }
 
 const (
@@ -924,10 +931,37 @@ func (o *options) strReset() {
 	o.warnings, o.skipped, o.goFuncs, o.refineIn, o.refineOut = nil, nil, nil, nil, nil
 }
 
+// compilePairs compiles, and where decision 20's nil error stops the program, or makes a test of a suite a skip, again
+// with the literals read as a fixed number of fields as tuples, whose fields are never nil: `r, c = pos` of a `[1, 2]`
+// (decision 629). The second is kept only when it compiles, or skips fewer tests; else the first stands, error and all.
+func compilePairs(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
+	opts.nilStopped = false
+	out, err := compileRestarted(ctx, preludeFS, sources, opts)
+	nilStopped := opts.nilStopped // err may be a later retry's, which says something else
+	if err == nil {
+		nilStopped = slices.ContainsFunc(opts.skipped, func(s SkippedTest) bool { return s.nilVeto })
+	}
+	if opts.PairRows || opts.seed != nil || opts.keepTypings || opts.strCollecting || !nilStopped {
+		return out, err
+	}
+	was := *opts
+	opts.PairRows, opts.BlocksAny, opts.NoFloatWiden, opts.NoIterArrays, opts.NoSharedArrays = true, false, false, false, false // each retry afresh (decision 669)
+	opts.strReset()
+	pairs, perr := compileRestarted(ctx, preludeFS, sources, opts)
+	if opts.env.Timing {
+		fmt.Fprintf(os.Stderr, "rugaroo: compiled again with literals read as a fixed number of fields as tuples (decision 629): %v\n", perr)
+	}
+	if perr != nil || err == nil && len(opts.skipped) >= len(was.skipped) {
+		*opts = was
+		return out, err
+	}
+	return pairs, nil
+}
+
 // compileFreshOnce compiles once. A suite where the typings of decision 652 may have made a test a skip is compiled
 // without them too, and the program with fewer skips is kept.
 func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
-	out, err := compileRestarted(ctx, preludeFS, sources, opts)
+	out, err := compilePairs(ctx, preludeFS, sources, opts)
 	if err != nil || !opts.skipTests || !opts.floatWidened || opts.NoFloatWiden || len(opts.skipped) == 0 {
 		return out, err
 	}
@@ -1235,8 +1269,9 @@ func compileRepaired(ctx context.Context, preludeFS fs.FS, sources []Source, opt
 			}
 			out, err = compileWith(ctx, preludeFS, sources, opts, dynEvery)
 		}
+		var ce compileError
+		opts.nilStopped = opts.nilStopped || errors.As(err, &ce) && ce.nilVeto
 		if !mixedRetry(opts, err, false) && !demoteFresh(opts, err) {
-			var ce compileError
 			if first != nil && errors.As(err, &ce) && !ce.copied {
 				err = first
 			}
@@ -1451,6 +1486,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.noFloatWiden, c.floatWidened = opts.NoFloatWiden, &opts.floatWidened
 	c.noSharedArrays, c.sharedUsed = opts.NoSharedArrays, &opts.sharedUsed
 	c.noIterArrays, c.iterUsed = opts.NoIterArrays, &opts.iterUsed
+	c.pairRows = opts.PairRows
 	c.blocksAny, c.blocksAsked = opts.BlocksAny, &opts.blocksAsked
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.NoNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()

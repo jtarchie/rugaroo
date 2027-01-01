@@ -31,7 +31,7 @@ func (f *fctx) tupleLiteral(n parser.Node, elems []expr) (expr, bool) {
 	for i, e := range elems {
 		ts[i] = e.typ
 	}
-	if !tupleTypes(ts) {
+	if lit, ok := n.(*parser.ArrayNode); !tupleTypes(ts) && (!ok || !f.c.pairLiteral(f.f, lit, ts)) {
 		return expr{}, false
 	}
 	codes := make([]ast.Expr, len(elems))

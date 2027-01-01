@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,8 +43,11 @@ type sharedArrays struct {
 	in      map[sharedPlace][]sharedEdge
 	defs    map[string]bool
 	seeds   []sharedEdge
-	merges  []sharedEdge // receivers of merge, which changes a Set
-	iters   []sharedEdge // receivers of a loop over an Array
+	merges  []sharedEdge   // receivers of merge, which changes a Set
+	iters   []sharedEdge   // receivers of a loop over an Array
+	sizes   map[litKey]int // for findPairLits: how many elements a literal has
+	pairs   []sharedEdge   // values read as a fixed number of fields: destructured, or asked first, last or [0]
+	idents  []sharedEdge   // values asked which object they are, or frozen: a tuple has no answer
 	seen    map[sharedSeen]bool
 	lits    map[litKey]bool
 	changed map[sharedPlace]bool // the places whose own Array something changes
@@ -98,6 +102,50 @@ func (c *Compiler) findSharedArrays() {
 		s.mark(e, 0)
 	}
 	c.iterLits = s.lits
+	if c.pairRows {
+		c.findPairLits(s)
+	}
+}
+
+// findPairLits finds the literals of one element type that the program reads as a fixed number of fields and nothing
+// changes, loops over or asks the identity of: the retry after a nil error makes them tuples (decision 629). Literals of
+// two lengths that reach one read are lists (`xs.last` of a `[1, 2]` and a `[1, 2, 5, 3]`), and stay Arrays.
+func (c *Compiler) findPairLits(s *sharedArrays) {
+	s.sizes = map[litKey]int{}
+	reach := func(e sharedEdge) map[litKey]bool {
+		s.seen, s.lits = map[sharedSeen]bool{}, map[litKey]bool{}
+		s.mark(e, e.up)
+		return s.lits
+	}
+	c.pairLits = map[litKey]bool{}
+	not := []map[litKey]bool{c.sharedLits, c.iterLits}
+	for _, e := range s.pairs {
+		lits := reach(e)
+		maps.Copy(c.pairLits, lits)
+		sizes := map[int]bool{}
+		for k := range lits {
+			sizes[s.sizes[k]] = true
+		}
+		if len(sizes) > 1 {
+			not = append(not, lits)
+		}
+	}
+	for _, e := range s.idents {
+		not = append(not, reach(e))
+	}
+	for _, lits := range not {
+		for k := range lits {
+			delete(c.pairLits, k)
+		}
+	}
+}
+
+// pairLiteral reports a literal of file that is a tuple though its elements, ts, are of one type (findPairLits).
+func (c *Compiler) pairLiteral(file *File, n *parser.ArrayNode, ts []Type) bool {
+	if !c.pairRows || file == nil || !c.userFile(file) || len(ts) < 2 || len(ts) > 3 || slices.ContainsFunc(n.Elements, isSplat) {
+		return false
+	}
+	return c.pairLits[litKey{file.Name, n.Location.StartOffset}] && !slices.ContainsFunc(ts, func(t Type) bool { return t == nil || isNil(t) || isAny(t) || isVoid(t) })
 }
 
 func (s *sharedArrays) edge(p sharedPlace, e sharedEdge) { s.in[p] = append(s.in[p], e) }
@@ -199,7 +247,7 @@ func (s *sharedArrays) walk(file *File, n, scope parser.Node, def string) { //no
 func argPlace(name, i string) string { return name + "#" + i }
 
 // call records a call's own effects: its block's parameters, an element stored in its receiver, and the receiver it changes.
-func (s *sharedArrays) call(file *File, scope parser.Node, v *parser.CallNode, at func(parser.Node) sharedEdge) {
+func (s *sharedArrays) call(file *File, scope parser.Node, v *parser.CallNode, at func(parser.Node) sharedEdge) { //nolint:cyclop // one step per case
 	s.callBlock(file, scope, v, at)
 	if v.Receiver == nil {
 		return
@@ -227,6 +275,19 @@ func (s *sharedArrays) call(file *File, scope parser.Node, v *parser.CallNode, a
 		}
 	case strings.HasSuffix(v.Name, "=") && len(as) == 1 && len(v.Name) > 1: // `x.name = v`: a writer
 		s.edge(sharedPlace{name: attrIvar(v.Name)}, at(as[0]))
+	}
+	switch {
+	case (v.Name == "first" || v.Name == "last") && len(as) == 0:
+		s.pairs = append(s.pairs, at(v.Receiver))
+	case v.Name == "[]" && len(as) == 1:
+		if _, ok := as[0].(*parser.IntegerNode); ok {
+			s.pairs = append(s.pairs, at(v.Receiver))
+		}
+	case slices.Contains(identityNames, v.Name), v.Name == "frozen?", v.Name == "freeze":
+		s.idents = append(s.idents, at(v.Receiver))
+		for _, a := range as {
+			s.idents = append(s.idents, at(a))
+		}
 	}
 	if v.Name == "merge" {
 		s.merges = append(s.merges, at(v.Receiver))
@@ -338,10 +399,19 @@ func (s *sharedArrays) params(file *File, scope parser.Node, ps *parser.Paramete
 			s.edge(p, *elem)
 		}
 	}
+	if elem != nil && len(ps.Requireds) > 1 && elem.up == 1 { // `pairs.each { |a, b| }`
+		s.pairs = append(s.pairs, *elem)
+	}
 	i := 0
 	for _, r := range ps.Requireds {
-		if p, ok := r.(*parser.RequiredParameterNode); ok {
+		switch p := r.(type) {
+		case *parser.RequiredParameterNode:
 			bind(p.Name, strconv.Itoa(i), 0)
+		case *parser.MultiTargetNode: // `|(a, b)|`
+			s.pairs = append(s.pairs, sharedEdge{node: &sharedRead{place: sharedPlace{name: argPlace(src, strconv.Itoa(i))}}})
+			if elem != nil {
+				s.pairs = append(s.pairs, *elem)
+			}
 		}
 		i++
 	}
@@ -377,6 +447,9 @@ type sharedRead struct {
 // multiWrite is `a, b = x, y` or `a, b = pair`.
 func (s *sharedArrays) multiWrite(scope parser.Node, v *parser.MultiWriteNode, at func(parser.Node) sharedEdge) {
 	lit, _ := v.Value.(*parser.ArrayNode)
+	if lit == nil && v.Rest == nil {
+		s.pairs = append(s.pairs, at(v.Value))
+	}
 	for i, l := range v.Lefts {
 		var p sharedPlace
 		switch t := l.(type) {
@@ -449,7 +522,11 @@ func (s *sharedArrays) mark(e sharedEdge, depth int) { //nolint:cyclop,gocognit 
 		s.markPlace(sharedPlace{name: v.Name}, depth, false)
 	case *parser.ArrayNode:
 		if depth == 0 {
-			s.lits[litKey{e.file.Name, v.Location.StartOffset}] = true
+			k := litKey{e.file.Name, v.Location.StartOffset}
+			s.lits[k] = true
+			if s.sizes != nil {
+				s.sizes[k] = len(v.Elements)
+			}
 			return
 		}
 		for _, el := range v.Elements {
@@ -474,6 +551,14 @@ func (s *sharedArrays) mark(e sharedEdge, depth int) { //nolint:cyclop,gocognit 
 	case *parser.BeginNode:
 		if v.Statements != nil {
 			sub(v.Statements, depth)
+		}
+		for r := v.RescueClause; r != nil; r = r.Subsequent {
+			if r.Statements != nil {
+				sub(r.Statements, depth)
+			}
+		}
+		if v.ElseClause != nil {
+			sub(v.ElseClause, depth)
 		}
 	case *parser.IfNode:
 		if v.Statements != nil {

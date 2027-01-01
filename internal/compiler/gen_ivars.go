@@ -353,6 +353,10 @@ func (c *Compiler) typeUncalledWriters() {
 	}) {
 		k := c.uncalledWriters[m]
 		iv := c.findIvar(k.cls, k.name)
+		if iv == nil && c.userFile(m.File) && k.cls.isStruct() && len(k.cls.Subclasses) > 0 { // `attr_accessor :id` whose @id only a subclass writes: one field, as hoistReadIvars' (decision 574)
+			c.subclassIvar(k.cls, k.name)
+			iv = c.findIvar(k.cls, k.name)
+		}
 		if iv == nil {
 			iv = c.declareIvar(k.cls, k.name, TAny{}, m.File, m.File.line(m.Node.GetLocation().StartOffset))
 		}

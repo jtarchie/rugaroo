@@ -270,7 +270,7 @@ func (c *Compiler) skipFailingTests() []SkippedTest {
 			if err.pos.File != nil && err.pos.File.Name == m.File.Name {
 				reason = err.msg
 			}
-			out = append(out, SkippedTest{File: m.File.Name, Line: m.Line, Name: m.Name, Reason: reason})
+			out = append(out, SkippedTest{File: m.File.Name, Line: m.Line, Name: m.Name, Reason: reason, nilVeto: err.nilVeto})
 			loc := m.Node.Location
 			m.Node = &parser.DefNode{Location: loc, Name: m.Node.Name, NameLoc: loc, DefKeywordLoc: loc, Body: &parser.StatementsNode{Location: loc, Body: []parser.Node{
 				&parser.CallNode{Location: loc, Name: "skip", Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{

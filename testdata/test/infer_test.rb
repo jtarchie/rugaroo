@@ -1718,4 +1718,171 @@ module InferTests
       assert_equal %w[a1 0], [a.label, root.label]
     end
   end
+
+  # What the suite found once its annotations were taken out (decision 629).
+  class InferStrippedTest < Minitest::Test
+    class Memo
+      def initialize = @cache = {}
+
+      def fib(n)
+        c = @cache[n]
+        return c if c
+        r = n < 2 ? n : fib(n - 1) + fib(n - 2)
+        @cache[n] = r
+      end
+
+      def size = @cache.size
+    end
+
+    def climb(n)
+      raise ArgumentError, "at #{n}" if n == 2
+      climb(n + 1)
+    end
+
+    def even_down(n)
+      raise ArgumentError, "done" if n == 0
+      odd_down(n - 1)
+    end
+
+    def odd_down(n)
+      raise ArgumentError, "done" if n == 0
+      even_down(n - 1)
+    end
+
+    def test_recursion_with_no_typed_path
+      m = Memo.new
+      assert_equal [6765, 21], [m.fib(20), m.size]
+      assert_equal "at 2", assert_raises(ArgumentError) { climb(0) }.message
+      assert_equal "done", assert_raises(ArgumentError) { even_down(5) }.message
+    end
+
+    def location(id)
+      return {} unless id
+      { "Location" => "/a/#{id}" }
+    end
+
+    def upto(n) = n.zero? ? [] : upto(n - 1) + [n]
+    def bumped(xs) = xs.map { |x| x + 1 }.sort
+
+    def test_empty_literal_takes_the_other_type
+      h = location(3)
+      h["x"] = "y"
+      assert_equal({ "Location" => "/a/3", "x" => "y" }, h)
+      assert_empty location(nil)
+      assert_equal 6, upto(3).sum
+      last = []
+      kept = last
+      3.times { last = bumped([3, 1]) }
+      kept << 9
+      assert_equal [[2, 4], [9]], [last, kept]
+    end
+
+    def each_name = yield("a")
+
+    def test_nil_local_given_a_value_in_a_block
+      path = nil
+      each_name { |x| path = x.upcase }
+      assert_equal true, path ? !File.exist?(path) : false
+    end
+
+    class Model
+      attr_accessor :id
+      def label = "#{@name}:#{@size.inspect}"
+    end
+
+    class Post < Model
+      def initialize(id, name)
+        @id = id
+        @name = name
+      end
+
+      def key = @id
+    end
+
+    class Page < Model
+      def initialize(size)
+        @name = "page"
+        @size = size
+      end
+    end
+
+    class Note < Model
+      def initialize = @name = "note"
+    end
+
+    # One field per object, whichever subclass writes it and whichever class reads it (decision 574).
+    def test_parent_reads_what_each_subclass_writes
+      a = Post.new(3, "post")
+      assert_equal [3, 3], [a.id, a.key]
+      a.id = 4
+      assert_equal [4, 4], [a.id, a.key]
+      assert_equal ["post:nil", "page:2", "note:nil", ":nil"], [a, Page.new(2), Note.new, Model.new].map(&:label)
+      assert_nil Page.new(2).id
+    end
+
+    def cell(pos)
+      r, c = pos
+      r * 10 + c
+    end
+
+    def stars(points)
+      px = " " * 8
+      points.each { |(x, y)| px.setbyte(y * 4 + x, 42) }
+      px
+    end
+
+    def answer
+      yield
+      ["none", ""]
+    rescue ArgumentError => e
+      [e.class.name.to_s, e.message]
+    end
+
+    def test_rows_of_one_type
+      cells = [[1, 2], [0, 3]]
+      assert_equal [12, 3], cells.map { |x| cell(x) }
+      assert_equal 2, cells.size
+      assert_equal " *    * ", stars([[1, 0], [2, 1]])
+      xs = (0...4).map { |i| [i % 2, i] }
+      assert_equal [1, 1, 0, 0], xs.sort { |a, b| b.first <=> a.first }.map(&:first)
+      name, text = answer { raise ArgumentError, "bad" }
+      assert_equal "ArgumentError.BAD", [name, text.upcase].join(".")
+    end
+
+    module Tagged
+      def tag(h) = h.merge(by: self)
+    end
+
+    class Held
+      include Tagged
+      def own(h) = h.merge({ by: self })
+    end
+
+    def test_self_merged_into_a_typed_hash
+      h = { a: 1 }
+      x = Held.new
+      assert_same x, x.tag(h)[:by]
+      assert_same x, x.own(h)[:by]
+      assert_equal({ a: 1 }, h)
+    end
+
+    class Count
+      attr_reader :amount
+
+      def initialize(v) = (@amount = v)
+      def +(other) = Count.new(amount + other.amount)
+      def least(other) = Count.new(amount < other.amount ? amount : other.amount)
+
+      def reset!
+        @amount = 0
+        self
+      end
+    end
+
+    def test_ivar_that_initialize_always_sets
+      a = Count.new(2)
+      assert_equal [5, 2], [(a + Count.new(3)).amount, a.least(Count.new(3)).amount]
+      assert_equal 0, a.reset!.amount
+    end
+  end
 end

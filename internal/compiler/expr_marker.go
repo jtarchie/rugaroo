@@ -78,6 +78,9 @@ func (f *fctx) mixedArrayOp(n parser.Node, recv expr, name string, args []parser
 		return expr{}, false
 	}
 	at := f.probeType(args[0], nil)
+	if k := f.owner; !f.lenient() && k != nil && k.isStruct() && !k.IsModule && len(k.TypeParams) == 0 { // `h.merge(by: self)`: self's class has a union slot, Self none (decision 637)
+		at = subst(at, map[string]Type{"Self": TClass{C: k}})
+	}
 	j, ok := f.c.mixedContainer(recv.typ, at, name, f.lenient())
 	if !ok {
 		return expr{}, false
@@ -143,6 +146,8 @@ func (c *Compiler) mixedContainer(recv, at Type, name string, lenient bool) (j T
 		if !lenient && (isAny(a) || !hash) {
 			return TClass{}, false // user code: the typed side fits the untyped one, and `xs + ys` keeps xs's type, ys converted to it
 		}
+	case !lenient && isSelfVar(a) != isSelfVar(b): // a module's self, whose class is each includer's: untyped holds it beside the others (fits lets a type variable through)
+		return TClass{C: classOf(recv), Args: append(slices.Clone(ra[:len(ra)-1]), TAny{})}, true
 	case fitsValue(expr{typ: b}, a) || fitsValue(expr{typ: a}, b):
 		return TClass{}, false
 	}

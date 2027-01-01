@@ -116,12 +116,15 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 		orig = catchCompileError(func() { run(1) })
 	}
 	for range 8 { // `prev = cur; cur = i` in a loop: cur read as nil before its write, so prev was typed as only ever nil
-		later := f.nilReadTypes()
+		failed := orig != nil && f.c.userFile(f.f) // a gem's locals keep the types they had
+		later := f.nilReadTypes(failed)
 		if later == nil {
 			break
 		}
 		restore()
 		f.laterTyped, saved.laterTyped = later, later
+		f.laterHeld = f.laterHeld || failed
+		saved.laterHeld = f.laterHeld
 		f.convs = map[int]bool{}
 		fresh()
 		orig = catchCompileError(func() { run(1) })
@@ -568,8 +571,9 @@ func (f *fctx) noteLocalSeed(order []localKey, ok bool, kept map[localKey]bool) 
 }
 
 // nilReadTypes is what the locals this pass read as nil hold in the end, or nil when no local depends on it: one that is
-// still only ever nil took such a read's value, or nothing new came since the last time.
-func (f *fctx) nilReadTypes() map[localKey]Type {
+// still only ever nil took such a read's value, or nothing new came since the last time. A pass that failed may have failed
+// at the read (`path = nil; each { |x| path = x }; File.exist?(path) if path`), so any new type is worth another (decision 629).
+func (f *fctx) nilReadTypes(failed bool) map[localKey]Type {
 	later, news := maps.Clone(f.laterTyped), false
 	for k := range f.nilReads {
 		info := f.locals[k]
@@ -585,6 +589,9 @@ func (f *fctx) nilReadTypes() map[localKey]Type {
 	}
 	if !news {
 		return nil
+	}
+	if failed {
+		return later
 	}
 	for _, info := range f.locals {
 		if info.typ != nil && isNil(info.typ) {
