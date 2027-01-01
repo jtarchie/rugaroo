@@ -516,6 +516,8 @@ func rbRangeStr[E comparable](r *Range[E], str func(any) String) String {
 	switch {
 	case r.inf: // `1..Float::INFINITY`, an endless Integer range (decision 140)
 		return str(r.b) + String(op) + "Infinity"
+	case r.endless && r.beginless:
+		return str(nil) + String(op) + str(nil) // nil..nil, and ".." as a String
 	case r.endless:
 		return str(r.b) + String(op)
 	case r.beginless:

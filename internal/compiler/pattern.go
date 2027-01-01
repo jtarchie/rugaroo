@@ -23,6 +23,37 @@ type patMatch struct {
 	keyFail bool // the failure being recorded is a missing key
 	dead    bool // a check failed at compile time, so this arm never matches
 	bound   []patBound
+	arrays  *patArrays // the case's subject as `deconstruct` answered it; nil inside a nested pattern
+}
+
+// patArrays keeps what the subject's own `deconstruct` answered for the next array or find pattern of the same case, as MRI
+// calls it once (decision 671). One Go var per type it answers.
+type patArrays struct {
+	names, types []string
+}
+
+// array returns the Go var for an answer of Go type t.
+func (a *patArrays) array(f *fctx, t string) string {
+	if i := slices.Index(a.types, t); i >= 0 {
+		return a.names[i]
+	}
+	a.names, a.types = append(a.names, f.newTmp()), append(a.types, t)
+	return a.names[len(a.names)-1]
+}
+
+// arrayPats counts the array and find patterns that take the subject itself apart.
+func arrayPats(p parser.Node) int {
+	switch p := p.(type) {
+	case *parser.ArrayPatternNode, *parser.FindPatternNode:
+		return 1
+	case *parser.AlternationPatternNode:
+		return arrayPats(p.Left) + arrayPats(p.Right)
+	case *parser.CapturePatternNode:
+		return arrayPats(p.Value)
+	case *parser.ParenthesesNode:
+		return arrayPats(soleStmt(p.Body))
+	}
+	return 0
 }
 
 // patBound is a local the pattern binds and the type of the value it binds.
@@ -98,7 +129,21 @@ func (f *fctx) genCaseMatch(n *parser.CaseMatchNode, t tail) {
 	if lv, ok := n.Predicate.(*parser.LocalVariableReadNode); ok {
 		subjLocal = f.scope.lookup(lv.Name)
 	}
+	arrays := 0
+	for _, a := range n.Conditions {
+		if in, ok := a.(*parser.InNode); ok {
+			pat, _, _ := splitGuard(in.Pattern)
+			arrays += arrayPats(pat)
+		}
+	}
+	kept := &patArrays{}
+	if arrays > 1 {
+		pm.arrays = kept
+	}
 	code := f.capture(func() { f.genInArms(n, subj, subjLocal, n.Conditions, n.ElseClause, pm, t) })
+	for i, name := range kept.names {
+		f.varDecl(name, kept.types[i], nil)
+	}
 	f.patWrap(pm, subj, code)
 }
 
@@ -716,8 +761,42 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 	})
 }
 
+// ownArray calls s's own deconstruct and makes the answer an Array; with arrays, once for the patterns of a case.
+func (f *fctx) ownArray(p parser.Node, s expr, arrays *patArrays) expr {
+	code := f.capture(func() { s = f.ownArray0(p, s) })
+	if arrays == nil {
+		f.buf.add(code)
+		return s
+	}
+	kept := arrays.array(f, f.c.goType(s.typ))
+	f.openIf(nil, &ast.BinaryExpr{X: goExpr(kept), Op: token.EQL, Y: leaf("nil")})
+	f.buf.add(code)
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(kept)}, Tok: token.ASSIGN, Rhs: []ast.Expr{s.x}})
+	f.closeBlock()
+	return expr{x: goExpr(kept), typ: s.typ}
+}
+
+func (f *fctx) ownArray0(p parser.Node, s expr) expr {
+	s = f.genMethodCall(p, s, "deconstruct", nil, nil)
+	arrT := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
+	switch t := s.typ.(type) {
+	case TClass:
+		if t.C.RubyName != "Array" {
+			f.errorf(p, "deconstruct must return an Array, not %s", s.typ)
+		}
+	case TTuple:
+		s = expr{x: methodCall(xOf(s), "_ToAny"), typ: arrT}
+	case TAny:
+		s = withNode(f.coerce(p, s, arrT), arrT)
+	default:
+		f.errorf(p, "deconstruct must return an Array, not %s", s.typ)
+	}
+	return s
+}
+
 // patDeconstruct takes subj apart for an array or find pattern, as MRI's `deconstruct`: an Array is itself, a tuple and a Struct/Data its fields (statically, unless an Array is needed), another class its own deconstruct, and an untyped value whatever its class answers.
 func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray bool, then func(seq)) {
+	arrays := pm.arrays
 	f.patShape(pm, p, subj, "deconstruct", func(s expr) {
 		switch t := s.typ.(type) {
 		case TStrBuf: // unreachable: patShape refuses a mutable String before it calls then
@@ -745,23 +824,10 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 				then(seq{elems: elems, insp: func() ast.Expr { return f.patInspect(p, f.genMethodCall(p, s, "deconstruct", nil, nil)) }})
 				return
 			}
-			s = f.genMethodCall(p, s, "deconstruct", nil, nil)
+			s = f.ownArray(p, s, arrays)
 		case TAny:
-			s = f.genMethodCall(p, s, "deconstruct", nil, nil)
+			s = f.ownArray(p, s, arrays)
 		case TFunc, TNil, TOpt, TUnion, TVar, TVoid: // patShape leaves only classes, tuples and untyped
-		}
-		arrT := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
-		switch t := s.typ.(type) {
-		case TClass:
-			if t.C.RubyName != "Array" {
-				f.errorf(p, "deconstruct must return an Array, not %s", s.typ)
-			}
-		case TTuple:
-			s = expr{x: methodCall(xOf(s), "_ToAny"), typ: arrT}
-		case TAny:
-			s = withNode(f.coerce(p, s, arrT), arrT)
-		default:
-			f.errorf(p, "deconstruct must return an Array, not %s", s.typ)
 		}
 		s.x = f.pinX(s.x)
 		then(seq{arr: s, insp: func() ast.Expr { return f.patInspect(p, s) }})
@@ -769,7 +835,13 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 }
 
 // patShape checks that subj can be taken apart by method (deconstruct or deconstruct_keys) and runs then with it: statically for a class that defines it, by respond_to? for untyped (and for a class only some subclasses define it on), after a nil check for T?.
-func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, then func(expr)) {
+func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, inside func(expr)) {
+	then := func(e expr) { // the patterns inside take other values apart
+		arrays := pm.arrays
+		pm.arrays = nil
+		inside(e)
+		pm.arrays = arrays
+	}
 	noResp := func() ast.Expr {
 		return opChain(xs(f.patInspect(p, subj), strLit(" does not respond to #"+method)), token.ADD)
 	}

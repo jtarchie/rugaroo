@@ -241,7 +241,7 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 			stmts = f.capture(func() { rc = f.genRight(n.Left, n.Right, l.typ) })
 		}
 		if stmts.Len() == 0 {
-			return expr{x: &ast.ParenExpr{X: &ast.BinaryExpr{X: xOf(l), Op: token.LOR, Y: xOf(rc)}}, typ: l.typ}
+			return expr{x: &ast.ParenExpr{X: &ast.BinaryExpr{X: xOf(l), Op: token.LOR, Y: xOf(rc)}}, typ: l.typ, lit: l.lit && rc.lit} // `true || false` is still an untyped Go constant
 		}
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), f.materialize(l))
@@ -398,7 +398,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 			stmts = f.capture(func() { rc = f.genRight(n.Left, n.Right, nil) })
 		}
 		if stmts.Len() == 0 {
-			return expr{x: &ast.ParenExpr{X: &ast.BinaryExpr{X: xOf(l), Op: token.LAND, Y: xOf(rc)}}, typ: l.typ}
+			return expr{x: &ast.ParenExpr{X: &ast.BinaryExpr{X: xOf(l), Op: token.LAND, Y: xOf(rc)}}, typ: l.typ, lit: l.lit && rc.lit}
 		}
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), f.materialize(l))

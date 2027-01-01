@@ -1507,6 +1507,10 @@ func (f *fctx) restArgs(n parser.Node, args []parser.Node, params []Type) []ast.
 		}
 		if kw, ok := a.(*parser.KeywordHashNode); ok { // a block takes `k: v` as one Hash, as a proc does
 			a = &parser.HashNode{Location: kw.Location, Elements: kw.Elements}
+			if isAny(elem) && !slices.ContainsFunc(kw.Elements, func(e parser.Node) bool { _, splat := e.(*parser.AssocSplatNode); return !splat }) {
+				acc = spreadCall(leaf("append"), acc, callOf(ast.NewIdent("rbKwArgs"), f.coerce(a, f.genExpr(a, elem), elem))) // `**h` of an empty Hash passes nothing
+				continue
+			}
 		}
 		e := f.genExpr(a, elem)
 		acc = callOf(leaf("append"), acc, f.coerce(a, e, elem))

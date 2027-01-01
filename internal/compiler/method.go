@@ -936,7 +936,7 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 		o = f.coerce(n, expr{x: o, typ: ft.Params[0]}, TAny{})
 		args = args[1:]
 	}
-	list, spread := f.anySpread(args)
+	list, spread := f.anySpreadKw(args)
 	if !spread {
 		list = &ast.CompositeLit{Type: &ast.ArrayType{Elt: leaf("any")}, Elts: f.anyArgsX(args)}
 	}

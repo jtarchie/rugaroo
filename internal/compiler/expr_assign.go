@@ -514,6 +514,17 @@ func (f *fctx) destructureOpt(n parser.Node, v expr, t TOpt, lefts []parser.Node
 		}
 		return
 	}
+	if c, isObj := t.Elem.(TClass); isObj && rest != nil && trail == 0 && lead > 0 && c.C.RubyName != "Array" && c.C.lookup("to_ary") == nil {
+		// `a, *b = int_or_nil`: one value, so a takes it and b is empty
+		f.assignTarget(lefts[0], v)
+		for _, l := range lefts[1:] {
+			f.assignTarget(l, expr{x: leaf("nil"), typ: TNil{}})
+		}
+		if sp, ok := rest.(*parser.SplatNode); ok && sp.Expression != nil {
+			f.assignTarget(sp.Expression, expr{x: arrayLit("any", nil), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}})
+		}
+		return
+	}
 	tt, ok := t.Elem.(TTuple)
 	if !ok || rest != nil && !isBareRest(rest) || trail > 0 || lead > len(tt.Elems) && !f.lenient() || rest == nil && lead < len(tt.Elems) {
 		f.errorf(n, "cannot destructure %s", v.typ)
@@ -600,6 +611,10 @@ func (f *fctx) destructureInto(n parser.Node, v expr, lefts []parser.Node, rest 
 	case TTuple:
 		f.destructureTuple(n, v, t, lefts, rest, restT, rights)
 	case TOpt:
+		if restT != nil && lead+trail == 0 { // `*a = xs_or_nil`: nil is one value, [nil], which a typed Array cannot hold
+			f.destructureInto(n, f.toAry(withNode(f.coerce(n, v, TAny{}), TAny{})), lefts, rest, rights)
+			return
+		}
 		if a, ok := f.optArrayOrEmpty(v); ok {
 			f.destructureInto(n, a, lefts, rest, rights)
 			return
@@ -624,12 +639,16 @@ func (f *fctx) destructureInto(n parser.Node, v expr, lefts []parser.Node, rest 
 		f.destructureInto(n, f.toAry(v), lefts, rest, rights)
 	case TUnion:
 		f.destructureUnionOrSplit(n, v, t, lefts, rest, rights, trail)
-	case TNil: // `q, a = nil`: every target nil, a rest an empty Array (decision 244)
+	case TNil: // `q, a = nil`: every target nil, a rest an empty Array (decision 244), or [nil] when it is the only target
 		for _, l := range append(slices.Clone(lefts), rights...) {
 			f.assignTarget(l, expr{x: leaf("nil"), typ: TNil{}})
 		}
 		if restT != nil {
-			f.assignTarget(restT, expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}})
+			elts := []ast.Expr{}
+			if lead+trail == 0 {
+				elts = append(elts, leaf("nil"))
+			}
+			f.assignTarget(restT, expr{x: arrayLit("any", elts), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}})
 		}
 	case TFunc, TVar, TVoid: // only tuples and Arrays split
 		f.errorf(n, "cannot destructure %s", v.typ)

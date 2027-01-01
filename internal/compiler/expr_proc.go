@@ -833,13 +833,13 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		return e
 	}
 	last := len(t.Params) - 1
-	if t.Rest && isAny(t.Params[last]) && t.Self == nil && len(args) > last && slices.ContainsFunc(args[last:], isSplat) {
+	if t.Rest && isAny(t.Params[last]) && t.Self == nil && len(args) > last && (slices.ContainsFunc(args[last:], isSplat) || onlyKwSplats(args[last:]) != nil) {
 		// `task.call(*args)` of a (*untyped) Proc: the leading values, then every rest value spread into one slice
 		codes := make([]ast.Expr, last, last+1)
 		for i, a := range args[:last] {
 			codes[i] = f.coerce(a, f.genExpr(a, t.Params[i]), t.Params[i])
 		}
-		spread, ok := f.anySpread(args[last:])
+		spread, ok := f.anySpreadKw(args[last:])
 		if !ok {
 			spread = &ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: f.anyArgsX(args[last:])}
 		}

@@ -1,0 +1,22 @@
+-- top_level.rb --
+# warning: main.rb:4: greet is also defined at main.rb:2: every call runs this definition
+def greet = "hi"
+puts greet
+def greet = "hello"
+puts greet
+-- class.rb --
+# warning: main.rb:6: name is also defined at main.rb:3
+class Dog
+  def name = "a"
+end
+class Dog
+  def name = "b"
+end
+puts Dog.new.name
+-- class_method.rb --
+# warning: main.rb:4: make is also defined at main.rb:3
+class Cat
+  def self.make = 1
+  def self.make = 2
+end
+puts Cat.make

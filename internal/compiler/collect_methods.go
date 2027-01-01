@@ -336,6 +336,7 @@ func (c *Compiler) addDef(f *File, cls *Class, n *parser.DefNode, private bool, 
 	if cls == nil {
 		m.GoName = goFuncName(n.Name)
 		if old := c.topDefs[n.Name]; old != nil { // as Ruby: a later def replaces an earlier one
+			c.warnRedefined(f, n, old, c.topDefList)
 			c.topDefList = deleteMethod(c.topDefList, old)
 		}
 		c.topDefs[n.Name] = m
@@ -346,6 +347,7 @@ func (c *Compiler) addDef(f *File, cls *Class, n *parser.DefNode, private bool, 
 		return // the gem's backend patches this method of the gem's, which loads after it (decision 427)
 	}
 	if old := cls.Methods[n.Name]; old != nil {
+		c.warnRedefined(f, n, old, cls.MethodList)
 		// reopening: replace
 		for i, x := range cls.MethodList {
 			if x == old {
@@ -357,6 +359,16 @@ func (c *Compiler) addDef(f *File, cls *Class, n *parser.DefNode, private bool, 
 	}
 	cls.Methods[n.Name] = m
 	c.addBlocklessTwin(f, cls, n, m)
+}
+
+// warnRedefined says that the user's second def of a name replaces the first for calls made before it too, where MRI runs the
+// first until then (decision 671). Not when an alias keeps the first: that is a patch around it.
+func (c *Compiler) warnRedefined(f *File, n *parser.DefNode, old *Method, methods []*Method) {
+	if old.Node == nil || old.File == nil || !c.userFile(f) || !c.userFile(old.File) || old.Node == n ||
+		slices.ContainsFunc(methods, func(m *Method) bool { return m != old && m.Node == old.Node }) {
+		return
+	}
+	c.warn(f, n, "%s is also defined at %s: every call runs this definition, even one made before it (decision 671)", n.Name, srcPos{old.File, old.File.shownLine(old.Node.GetLocation().StartOffset)})
 }
 
 // addBlocklessTwin gives a gem method that begins `return x unless block_given?` (prime's PseudoPrimeGenerator#each,

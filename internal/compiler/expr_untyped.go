@@ -808,7 +808,7 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 			return e
 		}
 	}
-	if spread, ok := f.anySpread(args); ok { // `x.m(a, *rest, *more, **kw)` untyped: one slice into the wrapper's ...any (decision 227)
+	if spread, ok := f.anySpreadKw(args); ok { // `x.m(a, *rest, *more, **kw)` untyped: one slice into the wrapper's ...any (decision 227)
 		return withNode(spreadCall(leaf(rbDynFn(name)), leaf(how), recvAny(), spread), TAny{Unknown: unk})
 	}
 	argCodes := f.anyArgsX(args)
@@ -1111,9 +1111,21 @@ func takesElems(cls *Class, name string) bool {
 // anySpread is args as one []any when any of them is a splat: each splat's elements (an Array's own, else rbSplatAny's
 // MRI to_a), the rest in place, keywords last as a Hash (rbDyn_kw takes them back). ok is false without a splat.
 func (f *fctx) anySpread(args []parser.Node) (ast.Expr, bool) {
-	if !slices.ContainsFunc(args, func(a parser.Node) bool { _, ok := a.(*parser.SplatNode); return ok }) {
+	if !slices.ContainsFunc(args, isSplat) {
 		return nil, false
 	}
+	return f.spreadAny(args), true
+}
+
+// anySpreadKw is anySpread, and for `f(a, **h)` too: how many arguments that is depends on whether h is empty.
+func (f *fctx) anySpreadKw(args []parser.Node) (ast.Expr, bool) {
+	if onlyKwSplats(args) == nil {
+		return f.anySpread(args)
+	}
+	return f.spreadAny(args), true
+}
+
+func (f *fctx) spreadAny(args []parser.Node) ast.Expr {
 	var parts, plain []ast.Expr
 	flush := func() {
 		if len(plain) > 0 {
@@ -1146,9 +1158,9 @@ func (f *fctx) anySpread(args []parser.Node) (ast.Expr, bool) {
 	}
 	flush()
 	if len(parts) == 1 {
-		return parts[0], true
+		return parts[0]
 	}
-	return callOf(id("rbArgsCat"), parts...), true
+	return callOf(id("rbArgsCat"), parts...)
 }
 
 // spreadLeaf: Go has no node for a bare `xs...`, so a spread argument is always a text leaf.
@@ -1287,7 +1299,7 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 		how = "rbProtCall" // wherever it stands
 	}
 	if _, ok := args[0].(*parser.SplatNode); ok && f.lenient() { // `send(*args, &block)`: the name is the first element
-		spread, ok := f.anySpread(args)
+		spread, ok := f.anySpreadKw(args)
 		if !ok {
 			f.errorf(n, "%s(*args) needs an Array of the name and arguments", name)
 		}
@@ -1303,7 +1315,7 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 	}
 	nameExpr := f.genExpr(args[0], nil)
 	codes := []ast.Expr{f.coerce(n, recv, TAny{}), f.constName(args[0], nameExpr), id(how)}
-	if spread, ok := f.anySpread(args[1:]); ok { // `send(m, state, *args)`
+	if spread, ok := f.anySpreadKw(args[1:]); ok { // `send(m, state, *args)`
 		if blockArg != nil {
 			spread = callOf(id("append"), spread, blockArg)
 		}
