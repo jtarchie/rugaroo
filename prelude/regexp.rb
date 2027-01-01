@@ -165,6 +165,9 @@ class Regexp < Object
     return Boolean(strings.ContainsAny(self.opts, "ues") || strings.Contains(self.src, `\\u`) || strings.IndexFunc(self.src, func(r rune) bool { return r >= 0x80 }) >= 0)
   }
 
+  #: (untyped) -> bool
+  def !~(s) = !(self =~ s)
+
   # The character (not byte) index of the first match.
   #: (String | untyped) -> Integer?
   def =~(s) = %x{

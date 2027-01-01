@@ -326,8 +326,10 @@ func forwardsToExpr(n parser.Node) bool {
 			}
 			p = path.Parent
 		}
+	case *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode: // bindata's `obj_parent.__send__(symbol, ...)`, `@type.__send__(symbol, ...)`
+		return true
 	case *parser.CallNode:
-		return r.Receiver != nil || r.Arguments != nil
+		return true // `parent.recursively_eval(...)` too: a gem's reader has no declared type to forward by
 	}
 	return false
 }

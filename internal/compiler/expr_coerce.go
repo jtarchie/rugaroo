@@ -536,6 +536,9 @@ func (f *fctx) coerceClass(n parser.Node, e expr, to TClass) ast.Expr {
 		return xOf(l)
 	}
 	f.checkTypeParamWhereClass(n, e, to)
+	if x, ok := f.selfWhereClass(e, to); ok {
+		return x
+	}
 	if isClass(to, "Integer") && isClass(e.typ, "Float") {
 		if f.pass == 2 { // earlier passes may still widen the target
 			f.errorf(n, "Float where Integer is expected; convert it (to_i, round, floor)")
@@ -557,6 +560,23 @@ func (f *fctx) coerceClass(n parser.Node, e expr, to TClass) ast.Expr {
 		return embeddedSuper(ec.C, e.x)
 	}
 	return nodeOf(e)
+}
+
+// selfWhereClass is a gem's self, or a class method's own instance, where a class is wanted: the container a Hash or
+// Array subclass holds (hashie's `new_dash = dup; new_dash` where a Hash is declared), or the object asserted to the
+// class its signature says (money's `def empty: () -> Money` answering `new(0)` in a module Money extends; decision 663).
+func (f *fctx) selfWhereClass(e expr, to TClass) (ast.Expr, bool) {
+	tv, ok := e.typ.(TVar)
+	if !ok || !f.lenient() {
+		return nil, false
+	}
+	if tv.Name == instanceTP && to.C.isStruct() && !to.C.universal {
+		return &ast.TypeAssertExpr{X: goCall("any", "", xOf(e)), Type: goExpr(f.c.goType(to))}, true
+	}
+	if o := f.owner; tv.Name == "Self" && o != nil && o.hashBase && o.embedder().Super == to.C {
+		return f.coerceClass(nil, expr{x: e.x, typ: TClass{C: o}}, to), true
+	}
+	return nil, false
 }
 
 // emptyLitEnd is strings.HasSuffix(goRender(x), "]{}"); a call's rendering ends in its parenthesis.

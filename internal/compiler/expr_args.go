@@ -513,6 +513,9 @@ func (f *fctx) splatParam(n parser.Node, m *Method, p Param, env map[string]Type
 	if p.Default == nil || m.calleeDefaults {
 		return got
 	}
+	if p.Type == nil { // m's types are not inferred yet: the trial compile learns what it can
+		return got
+	}
 	def := f.coerceArg(n, f.defaultExpr(m, p, env), p, env)
 	given := ifThen(nil, binX(goCall("len", "", selX(tmp, "s")), token.GTR, intLit(strconv.Itoa(j))), retX(got))
 	return callOf(blockLit("() "+f.c.goType(closed(p.Type, env)), given, retX(def)))

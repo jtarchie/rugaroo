@@ -1683,6 +1683,17 @@ class Dir < Object
     children(path).each { |c| yield c }
   end
 
+  #: (String) { (String) -> void } -> nil
+  def self.foreach(path)
+    entries(path).each { |c| yield c }
+  end
+
+  #: (String) -> Enumerator[String]
+  def self.__foreach_enum(path) = entries(path).each
+
+  #: (String) -> Enumerator[String]
+  def self.__each_child_enum(path) = children(path).each
+
   # The working directory is the process's: other threads see the change too, as in MRI.
   #: [T] (String) { (String) -> T } -> T
   def self.chdir(path)

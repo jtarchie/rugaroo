@@ -88,10 +88,20 @@ func (c *Compiler) includedExtends(f *File, mod *Class, body parser.Node, scope 
 		}
 		for i, y := range hook.Body {
 			call, ok := y.(*parser.CallNode)
-			if !ok || call.Name != "extend" || len(callArgs(call)) == 0 {
+			if !ok {
 				continue
 			}
 			r, ok := call.Receiver.(*parser.LocalVariableReadNode)
+			if name, args := sentCall(call); ok && r.Name == base.Name && name == "alias_method" && len(args) == 2 && allLiteralNames(args) && c.gemFile(f) {
+				nn, _ := symbolName(args[0])
+				on, _ := symbolName(args[1])
+				mod.hookAliases = append(mod.hookAliases, pendingAlias{f: f, n: call, newName: nn, oldName: on})
+				hook.Body[i] = &parser.NilNode{Location: call.Location}
+				continue
+			}
+			if call.Name != "extend" || len(callArgs(call)) == 0 {
+				continue
+			}
 			if !ok || r.Name != base.Name || slices.ContainsFunc(callArgs(call), func(a parser.Node) bool {
 				_, cr := a.(*parser.ConstantReadNode)
 				_, cp := a.(*parser.ConstantPathNode)
@@ -509,6 +519,16 @@ func (c *Compiler) linkExtends() {
 		for _, inc := range cls.Includes {
 			if mod := c.resolveClassRef(&inc.ref); mod != nil {
 				cls.extends = append(cls.extends, mod.mixesIn...)
+				if cls.IsModule {
+					continue
+				}
+				for _, al := range mod.hookAliases {
+					al.cls = cls
+					made := slices.ContainsFunc(c.inheritedAliases, func(a pendingAlias) bool { return a.cls == cls && a.newName == al.newName }) // boot saw it run
+					if !made && cls.Methods[al.newName] == nil {                                                                                  // one the class defines itself comes after the include, and wins
+						c.inheritedAliases = append(c.inheritedAliases, al)
+					}
+				}
 			}
 		}
 	}

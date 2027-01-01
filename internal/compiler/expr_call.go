@@ -1363,9 +1363,9 @@ func (f *fctx) classObjCall(n parser.Node, recv expr, name string, args []parser
 		f.discardStmt(nodeOf(recv))
 		return f.plainObjectNew(n, meta.metaOf, len(args)), true
 	}
-	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && meta.metaOf.hashBase && len(meta.metaOf.Subclasses) == 0 && len(args) == 0 {
+	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && meta.metaOf.hashBase && len(meta.metaOf.Subclasses) == 0 {
 		f.discardStmt(nodeOf(recv))
-		return f.genNew(n, meta.metaOf, nil, nil, nil, block), true
+		return f.genNew(n, meta.metaOf, args, nil, nil, block), true
 	}
 	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && meta.metaOf.family && len(meta.metaOf.Subclasses) > 0 {
 		return f.familyNew(n, recv, meta.metaOf, args, block), true

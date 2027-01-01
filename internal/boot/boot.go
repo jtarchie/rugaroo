@@ -432,6 +432,9 @@ func fallbackGemfile(dir string) string {
 	return Gemfile
 }
 
+// Optional ends a require name FindGems may find no gem for: the program rescues its LoadError.
+const Optional = "?"
+
 // FindGems asks MRI, once, for the lib dirs of the installed gems providing names and their runtime dependencies, through Bundler when BUNDLE_GEMFILE is set, dir holds a Gemfile or Gemfile names one. Bundler's setup runs the Gemfile (decision 262).
 func FindGems(ctx context.Context, dir string, names []string) ([]string, error) {
 	script, err := hookFS.ReadFile("find_gems.rb")

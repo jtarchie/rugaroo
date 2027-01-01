@@ -547,7 +547,11 @@ func (f *fctx) fillContainer(n parser.Node, cls *Class, self ast.Expr, inner TCl
 	recv := expr{x: goExpr(classVar(inner.C)), typ: TClass{C: inner.C.meta}, classObj: true}
 	call := &parser.CallNode{Location: loc, Name: "new", Block: block, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: args},
 		Receiver: &exprNode{Node: &parser.ConstantReadNode{Location: loc, Name: inner.C.RubyName}, e: recv}}
-	f.exprStmt(goCall("rbMoveInto", "", embeddedSuper(cls, self), f.coerce(n, f.genExpr(call, inner), inner)))
+	move := "rbMoveInto"
+	if inner.C.RubyName == "Hash" {
+		move = "rbHashInit" // Hash#initialize sets the default alone: what initialize stored before its super stays (hashie's Mash)
+	}
+	f.exprStmt(goCall(move, "", embeddedSuper(cls, self), f.coerce(n, f.genExpr(call, inner), inner)))
 }
 
 // buildsMutableBase reports a subclass without its own initialize of a base held by pointer (StringIO, Time, Regexp, an

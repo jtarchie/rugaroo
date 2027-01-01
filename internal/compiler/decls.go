@@ -106,11 +106,18 @@ func (c *Compiler) emitProgram() {
 		c.emitClassType(cls)
 		c.flushGo()
 	}
+	aliased := map[string]bool{}
 	for _, cls := range classes {
 		if cls.isTemplate() {
 			continue
 		}
 		for _, m := range cls.MethodList {
+			if m.Owner != cls && m.aliasOf != "" { // two Hash subclasses' `alias hash_inspect inspect`: one free func of Hash's
+				if aliased[freeFuncName(m)] {
+					continue
+				}
+				aliased[freeFuncName(m)] = true
+			}
 			c.emitMethod(m)
 			c.flushGo()
 		}

@@ -115,18 +115,22 @@ func (c *Compiler) beginRequires(ctx context.Context, f *File, n *parser.BeginNo
 			continue
 		}
 		var uf *File
+		failed := false
 		switch call.Name {
 		case "require_relative":
 			uf = c.userRequireRelative(ctx, f, call)
 		case "require":
-			uf, _ = c.userRequire(ctx, f, call)
+			failed = rescuesLoadError(n.RescueClause) && c.opensWithMissing(c.parsed[c.real(c.findRequire(f, call))])
+			if !failed {
+				uf, _ = c.userRequire(ctx, f, call)
+			}
 		default:
 			continue
 		}
 		body[i] = &parser.NilNode{Location: call.Location} // already loaded: false in MRI, unused here
 		if uf != nil {
 			body[i] = &loadFile{call: call, file: uf}
-		} else if n.RescueClause != nil && c.missingLib(f, call) {
+		} else if failed || rescuesLoadError(n.RescueClause) && c.missingLib(f, call) {
 			raise := *call
 			raise.Name = "__rugaroo_load_error"
 			body[i] = &raise
@@ -138,12 +142,30 @@ func (c *Compiler) beginRequires(ctx context.Context, f *File, n *parser.BeginNo
 	return &b
 }
 
-// missingLib is a gem file's `require "sidekiq-ent/version"` nothing answers: an optional gem that is not installed,
+// missingLib is a `require "sidekiq-ent/version"` nothing answers: an optional gem that is not installed,
 // whose LoadError the begin around it rescues.
 func (c *Compiler) missingLib(f *File, call *parser.CallNode) bool {
 	name, ok := firstArg(callArgs(call)).(*parser.StringNode)
-	return ok && call.Name == "require" && c.gemFile(f) && c.findRequire(f, call) == "" &&
+	return ok && call.Name == "require" && !f.isPrelude() && c.findRequire(f, call) == "" &&
 		!builtinLib(name.Unescaped.Value) && !mriLib(name.Unescaped.Value)
+}
+
+// opensWithMissing reports a file that starts by requiring a library nothing answers (addressable's idna/native, over an
+// idn gem that is not installed): loading it raises before it defines anything.
+func (c *Compiler) opensWithMissing(f *File) bool {
+	if f == nil || f.Root == nil || f.Root.Statements == nil {
+		return false
+	}
+	for _, s := range f.Root.Statements.Body {
+		call, ok := s.(*parser.CallNode)
+		if !ok || call.Receiver != nil || call.Name != "require" {
+			return false
+		}
+		if c.missingLib(f, call) {
+			return true
+		}
+	}
+	return false
 }
 
 // requireHook is the call to Kernel#__require_<lib> that stands in for a

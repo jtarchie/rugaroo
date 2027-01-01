@@ -1416,10 +1416,10 @@ func blockArgLit(fn ast.Expr) ast.Expr {
 	return &ast.CompositeLit{Type: id("rbBlockArg"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: id("fn"), Value: fn}}}
 }
 
-// selflessBlock is the block of a gem's generic method when n reads it (`def self.redis: [T] () { (Conn) -> T } -> T`):
-// its Go type is the signature's, with no self for a caller to give, as reading it for its value would add (decision 651).
+// selflessBlock is the block of a gem's generic or signed method when n reads it (`def self.redis: [T] () { (Conn) -> T } -> T`):
+// its Go type is the signature's, with no self for a caller to give, as reading it for its value would add after the callers took the signature's (decisions 651, 663).
 func (f *fctx) selflessBlock(n parser.Node) *BlockSig {
-	if !f.lenient() || !f.isBlockParam(n) || !f.m.generic() || f.blockSig == nil || f.blockSig.Self != nil || f.blockSig.Rest || f.blockSig.Optional {
+	if !f.lenient() || !f.isBlockParam(n) || !f.m.generic() && (f.m.sig == nil || f.m.sig.Block == nil || f.m.Block.Untyped) || f.blockSig == nil || f.blockSig.Self != nil || f.blockSig.Rest || f.blockSig.Optional {
 		return nil
 	}
 	return f.blockSig

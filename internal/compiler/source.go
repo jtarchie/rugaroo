@@ -214,7 +214,7 @@ func (f *File) indexComments(cs []parser.Comment) {
 		before := strings.TrimSpace(string(f.Src[f.lines[ln-1]:c.Location.StartOffset]))
 		text := strings.TrimPrefix(f.text(c.Location), "#")
 		if before != "" {
-			if strings.HasPrefix(text, ":") {
+			if strings.HasPrefix(text, ":") && !rdocDirective(text) {
 				f.trailing[ln] = strings.TrimSpace(text[1:])
 			} else if strings.HasPrefix(text, "[") {
 				f.typeArgs[ln] = text // include Foo #[E]
@@ -243,6 +243,12 @@ func (f *File) indexComments(cs []parser.Comment) {
 		f.leading[next] = append(f.leading[next], block...)
 		block = nil
 	}
+}
+
+// rdocDirective reports RDoc's `#:nodoc:`, `#:startdoc:`, `#:yields: a, b` and the like, which are no types.
+func rdocDirective(text string) bool {
+	word, _, ok := strings.Cut(strings.TrimPrefix(text, ":"), ":")
+	return ok && word != "" && strings.Trim(word, "abcdefghijklmnopqrstuvwxyz-") == ""
 }
 
 // sigComment returns the `#: ...` / `# @rbs <type>` annotation attached to

@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
+
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 )
 
 // preludeLibs maps what a user `require` names to the prelude file that defines it (decision 155). Anything not here is
@@ -171,14 +173,17 @@ func gemRequires(ctx context.Context, sources []Source, loadPath, gemDirs []stri
 		return nil, fmt.Errorf("prism: %w", err)
 	}
 	c := &Compiler{parser: p, loadPath: loadPath, gemDirs: gemDirs, env: loadEnv()}
-	libs, _, err := c.scanRequires(ctx, sources)
+	sc := c.newRequireScan(ctx)
+	libs, _, err := sc.run(sources)
 	if c.methodRequiresRuntime {
 		return nil, err // decision 197: the traced entry names every library through -I; nothing to look up
 	}
-	// ponytail: a missing gem's require under `rescue LoadError` still errors; mark guarded requires in requireScan to skip them.
 	for _, lib := range libs {
 		name := strings.TrimSuffix(lib, ".rb")
 		if !builtinLib(name) && !mriLib(name) {
+			if sc.guarded[lib] {
+				name += boot.Optional // its LoadError is rescued: not an error when no gem has it (decision 663)
+			}
 			names = append(names, name)
 		}
 	}
@@ -193,14 +198,21 @@ func gemRequires(ctx context.Context, sources []Source, loadPath, gemDirs []stri
 // reached only at run time, when the closed world already holds what it names. A file with
 // `__END__` needs StringIO for DATA. The parsed files come back keyed by real path, for the collect pass to reuse.
 func (c *Compiler) scanRequires(ctx context.Context, sources []Source) (libs []string, parsed map[string]*File, err error) {
-	sc := &requireScan{c: c, ctx: ctx, parsed: map[string]*File{}, seen: map[string]bool{}, top: true}
+	return c.newRequireScan(ctx).run(sources)
+}
+
+func (c *Compiler) newRequireScan(ctx context.Context) *requireScan {
+	return &requireScan{c: c, ctx: ctx, parsed: map[string]*File{}, seen: map[string]bool{}, guarded: map[string]bool{}, top: true}
+}
+
+func (sc *requireScan) run(sources []Source) (libs []string, parsed map[string]*File, err error) {
 	for _, src := range sources {
 		path := realPath(sourceName(src))
 		if sc.seen[path] {
 			continue
 		}
 		sc.seen[path] = true
-		uf, perr := c.parseSource(ctx, src.Name, src.Src)
+		uf, perr := sc.c.parseSource(sc.ctx, src.Name, src.Src)
 		if perr != nil {
 			return nil, nil, perr
 		}
@@ -286,8 +298,10 @@ type requireScan struct {
 	parsed   map[string]*File
 	seen     map[string]bool // real paths walked, and "lib:name" for libs found
 	libs     []string
-	computed []string // the prefixes of gem files' computed requires
-	top      bool     // at a file's top level (not inside a method): a computed require there is an error
+	guarded  map[string]bool // the libs required only where a LoadError is rescued
+	rescued  bool            // inside such a begin
+	computed []string        // the prefixes of gem files' computed requires
+	top      bool            // at a file's top level (not inside a method): a computed require there is an error
 }
 
 func (sc *requireScan) walk(f *File) {
@@ -315,6 +329,7 @@ func unlinksPath(call *parser.CallNode) bool {
 }
 
 func (sc *requireScan) lib(name string) {
+	sc.guarded[name] = sc.rescued && (sc.guarded[name] || !sc.seen["lib:"+name])
 	if !sc.seen["lib:"+name] {
 		sc.seen["lib:"+name] = true
 		sc.libs = append(sc.libs, name)
@@ -373,6 +388,17 @@ func (sc *requireScan) visit(f *File, n parser.Node) {
 	if call, ok := n.(*parser.CallNode); ok && unlinksPath(call) {
 		sc.lib("__errno_process") // unlink(2) of a directory is EPERM on macOS (decision 339)
 	}
+	if b, ok := n.(*parser.BeginNode); ok && rescuesLoadError(b.RescueClause) && b.Statements != nil && !sc.rescued {
+		sc.rescued = true
+		sc.visit(f, b.Statements)
+		sc.rescued = false
+		for _, ch := range n.CompactChildNodes() {
+			if ch != parser.Node(b.Statements) {
+				sc.visit(f, ch)
+			}
+		}
+		return
+	}
 	if lib := mentionedCoreLib(f, n); lib != "" {
 		sc.lib(lib) // decision 578
 	}
@@ -391,6 +417,19 @@ func (sc *requireScan) visit(f *File, n parser.Node) {
 	for _, ch := range n.CompactChildNodes() {
 		sc.visit(f, ch)
 	}
+}
+
+// rescuesLoadError reports a rescue clause, or one after it, that names LoadError or a class above it.
+func rescuesLoadError(r *parser.RescueNode) bool {
+	for ; r != nil; r = r.Subsequent {
+		for _, e := range r.Exceptions {
+			switch strings.TrimPrefix(constName(e), "::") {
+			case "LoadError", "ScriptError", "Exception":
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // mentionedCoreLib is the on-mention core library n names (decision 578): `Enumerator::Product`, `Enumerator.product`,

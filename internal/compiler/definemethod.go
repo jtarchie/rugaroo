@@ -194,8 +194,8 @@ func (c *Compiler) defineMethodSource(site *dmSite, e boot.MethodInfo) string {
 		if !ok {
 			c.errorf(f, site.call, "define_method %s captures %s, which boot could not record as plain data or a constant's element (decision 198)", e.Name, name)
 		}
-		if loc, ok := strings.CutPrefix(lit, "proc@"); ok {
-			lit = c.procLiteral(f, site.call, loc)
+		if kind, loc, ok := strings.Cut(lit, "@"); ok && (kind == "proc" || kind == "lambda") {
+			lit = c.procLiteral(f, site.call, kind, loc)
 		}
 		b.WriteString(name + " = " + lit + "\n")
 	}
@@ -292,7 +292,7 @@ func (c *Compiler) declareDMCells(ctx context.Context, entries []boot.MethodInfo
 		for _, u := range dmUses(s.block) { // a local it does not name may not be assigned yet
 			name := u.name
 			id, lit := e.Cells[name], e.Captures[name]
-			if !shared[id] || lit == "" || strings.HasPrefix(lit, "proc@") {
+			if !shared[id] || lit == "" || strings.HasPrefix(lit, "proc@") || strings.HasPrefix(lit, "lambda@") {
 				continue
 			}
 			cls, unstable := boot.IsUnstable(lit)
@@ -510,22 +510,28 @@ func (c *Compiler) onlyDefinesMethods(n parser.Node) bool {
 }
 
 // procLiteral is `proc <block>` for the literal block boot saw a captured Proc made from, at "path:line".
-func (c *Compiler) procLiteral(f *File, at parser.Node, loc string) string {
+func (c *Compiler) procLiteral(f *File, at parser.Node, kind, loc string) string {
 	src, ln := c.callerFile(loc)
-	var found *parser.BlockNode
+	var found string
 	if src != nil {
 		anyNode(src.Root, func(n parser.Node) bool {
-			if b, ok := n.(*parser.BlockNode); ok && src.line(b.Location.StartOffset) == ln {
-				found = b
-				return true
+			switch n := n.(type) {
+			case *parser.LambdaNode:
+				if kind == "lambda" && src.line(n.Location.StartOffset) == ln {
+					found = src.text(n.Location)
+				}
+			case *parser.BlockNode:
+				if src.line(n.Location.StartOffset) == ln {
+					found = kind + " " + src.text(n.Location)
+				}
 			}
-			return false
+			return found != ""
 		})
 	}
-	if found == nil {
+	if found == "" {
 		c.errorf(f, at, "define_method captures a Proc from %s, which is not compiled (decision 198)", loc)
 	}
-	return "proc " + src.text(found.Location)
+	return found
 }
 
 // collectSingletonTemplates takes a gem method's `@x.define_singleton_method(name) do ... end`, whose block reads only

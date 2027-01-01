@@ -109,6 +109,66 @@ module CoreSubclassTests
     end
   end
 
+  # initialize fills the container, then calls super
+  class FillHash < Hash
+    def initialize(src = nil, default = nil, &blk)
+      src&.each { |k, v| self[k.to_s] = v }
+      default ? super(default) : super(&blk)
+    end
+  end
+
+  class FillArray < Array
+    def initialize(n)
+      self << 1
+      super(n, 0)
+    end
+  end
+
+  class Walk
+    #: () { (Integer) -> void } -> void
+    def each
+      yield 1
+      yield 2
+    end
+  end
+
+  class LoudWalk < Walk
+    attr_reader :calls
+
+    def initialize = @calls = 0
+
+    #: () { (Integer) -> void } -> void
+    def each
+      @calls += 1
+      super
+    end
+  end
+
+  class LongWalk < LoudWalk
+    #: () { (Integer) -> void } -> void
+    def each
+      super
+      yield 3
+    end
+  end
+
+  class Slot
+    #: (bool) -> void
+    def initialize(on)
+      @on = on
+      @v = Pt3.new(1)
+    end
+
+    #: () -> void
+    def swap
+      v = @on ? RestShown.new : nil
+      @v = v
+    end
+
+    #: () -> String
+    def kind = @v.class.name.to_s
+  end
+
   class CoreSubclassTest < Minitest::Test
     CORES = [String, Array, Hash, Set, StringIO, Time, Regexp, Exception, Struct, Numeric].freeze
 
@@ -648,6 +708,33 @@ module CoreSubclassTests
 
     def test_to_s_with_only_optional_arguments
       assert_equal "k0 d1 r0", [KwShown.new, KeyShown.new, RestShown.new].join(" ")
+    end
+
+    def test_entries_stored_before_super_stay
+      assert_equal({ "a" => 1 }, FillHash.new({ a: 1 }).to_h)
+      assert_equal [7, "qq", 0], [FillHash.new({ a: 1 }, 7)["z"], FillHash.new { |_h, k| k * 2 }["q"], FillHash.new.size]
+      assert_equal [0, 0], FillArray.new(2).to_a
+    end
+
+    def test_super_passes_the_block_of_a_yielding_method
+      seen = [] #: Array[Integer]
+      w = LongWalk.new
+      w.each { |x| seen << x }
+      w.each do |x|
+        break if x == 2
+
+        seen << x
+      end
+      assert_equal [[1, 2, 3, 1], 2], [seen, w.calls]
+    end
+
+    def test_an_ivar_takes_another_class_or_nil
+      a = Slot.new(true)
+      b = Slot.new(false)
+      first = a.kind
+      a.swap
+      b.swap
+      assert_equal ["CoreSubclassTests::Pt3", "CoreSubclassTests::RestShown", "NilClass"], [first, a.kind, b.kind]
     end
   end
 end

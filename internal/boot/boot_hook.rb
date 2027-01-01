@@ -428,7 +428,7 @@ module RugarooBoot
       when Float then x.nan? ? "Float::NAN" : x.infinite? ? "#{"-" if x < 0}Float::INFINITY" : x.inspect # NaN/Infinity inspect as bare words
       when nil, true, false, Integer, Symbol then x.inspect
       when Module then (n = MOD_NAME.bind_call(x)) && (Object.const_get(n) rescue nil).equal?(x) ? "::#{n}" : nil
-      when Proc then (loc = x.source_location) && !x.lambda? ? "proc@#{loc[0]}:#{loc[1]}" : nil # rebuilt from its literal block
+      when Proc then (loc = x.source_location) ? "#{x.lambda? ? "lambda" : "proc"}@#{loc[0]}:#{loc[1]}" : nil # rebuilt from its literal block
       when String then x.size > 100_000 ? nil : x.inspect
       when Array
         parts = x.map { |e| literal(e, depth + 1) }

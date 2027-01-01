@@ -402,17 +402,17 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 		b.WriteString("    __freeze_data\n")
 	}
 	b.WriteString("  end\n")
-	fmt.Fprintf(&b, "  #: () -> Array[Symbol]\n  def self.members = [%s]\n", strings.Join(syms, ", "))
+	fmt.Fprintf(&b, "  #: () -> ::Array[Symbol]\n  def self.members = [%s]\n", strings.Join(syms, ", "))
 	// a member's accessor wins over a same-named helper, as in MRI; generated code calls the always-emitted `__` twins
 	pub := func(name, src string) {
 		if !slices.Contains(members, name) {
 			b.WriteString(src)
 		}
 	}
-	fmt.Fprintf(&b, "  #: () -> Array[Symbol]\n  def __members = [%s]\n", strings.Join(syms, ", "))
-	pub("members", "  #: () -> Array[Symbol]\n  def members = __members\n")
-	fmt.Fprintf(&b, "  #: () -> Hash[Symbol, untyped]\n  def __to_h = { %s }\n", strings.Join(pairs, ", "))
-	pub("to_h", "  #: () -> Hash[Symbol, untyped]\n  def to_h = __to_h\n")
+	fmt.Fprintf(&b, "  #: () -> ::Array[Symbol]\n  def __members = [%s]\n", strings.Join(syms, ", "))
+	pub("members", "  #: () -> ::Array[Symbol]\n  def members = __members\n")
+	fmt.Fprintf(&b, "  #: () -> ::Hash[Symbol, untyped]\n  def __to_h = { %s }\n", strings.Join(pairs, ", "))
+	pub("to_h", "  #: () -> ::Hash[Symbol, untyped]\n  def to_h = __to_h\n")
 	// MRI's ==/eql? want the same class, not a subclass
 	if len(eqs) == 0 {
 		eqs = []string{"true"}
@@ -437,8 +437,8 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 	pub("to_s", "  #: () -> ::String\n  def to_s = __inspect\n") // MRI's to_s is inspect's C function, not a call of the method
 	// pp's Struct/Data layout (decision 113): the kind and the values, in members order
 	fmt.Fprintf(&b, "  #: () -> ::String\n  def __pp_kind = %q\n", kind)
-	fmt.Fprintf(&b, "  #: () -> Array[untyped]\n  def __pp_values = [%s]\n", strings.Join(reads, ", "))
-	b.WriteString("  #: () -> Array[Symbol]\n  def __pp_members = __members\n")
+	fmt.Fprintf(&b, "  #: () -> ::Array[untyped]\n  def __pp_values = [%s]\n", strings.Join(reads, ", "))
+	b.WriteString("  #: () -> ::Array[Symbol]\n  def __pp_members = __members\n")
 	// MRI's deconstruct_keys: every member for nil, {} for more keys than members, else the requested keys up to the first non-member (decision 143)
 	whens := make([]string, len(members))
 	for i, m := range members {
@@ -447,14 +447,14 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 	if len(members) == 0 {
 		whens = []string{"      when nil then return __h\n"} // no member names: the first key ends it
 	}
-	pub("deconstruct_keys", fmt.Sprintf("  #: (Array[Symbol]?) -> Hash[Symbol, untyped]\n  def deconstruct_keys(__keys)\n    return __to_h if __keys.nil?\n"+
-		"    __h = {} #: Hash[Symbol, untyped]\n    return __h if __keys.size > %d\n    __i = 0\n    while __i < __keys.size\n      case __keys.fetch(__i)\n%s      else return __h\n      end\n      __i += 1\n    end\n    __h\n  end\n",
+	pub("deconstruct_keys", fmt.Sprintf("  #: (::Array[Symbol]?) -> ::Hash[Symbol, untyped]\n  def deconstruct_keys(__keys)\n    return __to_h if __keys.nil?\n"+
+		"    __h = {} #: ::Hash[Symbol, untyped]\n    return __h if __keys.size > %d\n    __i = 0\n    while __i < __keys.size\n      case __keys.fetch(__i)\n%s      else return __h\n      end\n      __i += 1\n    end\n    __h\n  end\n",
 		len(members), strings.Join(whens, "")))
 	if kind == valueStruct {
-		fmt.Fprintf(&b, "  #: () -> Array[untyped]\n  def __to_a = [%s]\n", strings.Join(reads, ", "))
-		pub("to_a", "  #: () -> Array[untyped]\n  def to_a = __to_a\n")
-		pub("values", "  #: () -> Array[untyped]\n  def values = __to_a\n")
-		pub("deconstruct", "  #: () -> Array[untyped]\n  def deconstruct = __to_a\n")
+		fmt.Fprintf(&b, "  #: () -> ::Array[untyped]\n  def __to_a = [%s]\n", strings.Join(reads, ", "))
+		pub("to_a", "  #: () -> ::Array[untyped]\n  def to_a = __to_a\n")
+		pub("values", "  #: () -> ::Array[untyped]\n  def values = __to_a\n")
+		pub("deconstruct", "  #: () -> ::Array[untyped]\n  def deconstruct = __to_a\n")
 		pub("size", fmt.Sprintf("  #: () -> Integer\n  def size = %d\n", len(members)))
 		pub("length", fmt.Sprintf("  #: () -> Integer\n  def length = %d\n", len(members)))
 		// each and each_pair answer self (untyped, so an override may answer anything), and blockless an Enumerator (decision 12's __name_enum)
@@ -475,18 +475,18 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 		fmt.Fprintf(&b, "  #: (Integer | Symbol | String) -> untyped\n  def [](__k)\n    if __k.is_a?(Integer)\n%s      return __to_a.fetch(__i)\n    end\n    case __k.to_s\n%s    else raise NameError, \"no member '#{__k}' in struct\"\n    end\n  end\n", index, strings.Join(gets, ""))
 		fmt.Fprintf(&b, "  #: (Integer | Symbol | String, untyped) -> untyped\n  def []=(__k, __v)\n    raise FrozenError, \"can't modify frozen #{self.class}: #{inspect}\" if __frozen_flag?\n    __name = __k.to_s\n    if __k.is_a?(Integer)\n%s      __name = __members.fetch(__i).to_s\n    end\n    case __name\n%s    else raise NameError, \"no member '#{__k}' in struct\"\n    end\n    __v\n  end\n", index, strings.Join(sets, ""))
 		extra := pub
-		extra("values_at", "  #: (*Integer) -> Array[untyped]\n  def values_at(*__is) = __is.map { |__i| self[__i] }\n")
+		extra("values_at", "  #: (*Integer) -> ::Array[untyped]\n  def values_at(*__is) = __is.map { |__i| self[__i] }\n")
 		extra("dig", fmt.Sprintf("  # @dynamic\n  #: (Integer | Symbol | String, *untyped) -> untyped\n  def dig(__k, *__rest)\n    return nil unless __k.is_a?(Integer) ? __k.between?(-%d, %d) : __members.include?(__k.to_sym)\n    __v = self[__k]\n    return __v if __rest.empty? || __v.nil?\n    return __v.dig(__rest.fetch(0)) if __rest.size == 1\n    __v.dig(__rest.fetch(0), __rest.fetch(1))\n  end\n", len(members), len(members)-1)) // ponytail: no splat into a dynamic call, so dig goes 3 deep; build the call per depth when deeper is needed
-		extra("select", "  #: () { (untyped) -> bool } -> Array[untyped]\n  def select(&__blk) = __to_a.select(&__blk)\n")
-		extra("filter", "  #: () { (untyped) -> bool } -> Array[untyped]\n  def filter(&__blk) = __to_a.select(&__blk)\n")
+		extra("select", "  #: () { (untyped) -> bool } -> ::Array[untyped]\n  def select(&__blk) = __to_a.select(&__blk)\n")
+		extra("filter", "  #: () { (untyped) -> bool } -> ::Array[untyped]\n  def filter(&__blk) = __to_a.select(&__blk)\n")
 		b.WriteString(selectEnumsSource(members))
 	} else {
-		pub("deconstruct", fmt.Sprintf("  #: () -> Array[untyped]\n  def deconstruct = [%s]\n", strings.Join(reads, ", ")))
+		pub("deconstruct", fmt.Sprintf("  #: () -> ::Array[untyped]\n  def deconstruct = [%s]\n", strings.Join(reads, ", ")))
 		// `with(k: v)` compiles to this: a copy of the receiver's class
 		fmt.Fprintf(&b, "  #: (%s) -> ::%s\n  def __with(%s) = self.class.new(%s)\n", strings.Join(sigs, ", "), full, strings.Join(vars, ", "), newArgs(members, vars, ownKwInit))
 	}
 	// to_h { |name, value| } is the class's own twin, found before Enumerable's one-argument __to_h_block (decision 547); after the generated lines above, so they keep their numbers
-	b.WriteString("  # @dynamic\n  #: () { (Symbol, untyped) -> untyped } -> Hash[untyped, untyped]\n  def __to_h_block\n    out = {} #: Hash[untyped, untyped]\n    __to_h.each do |__k, __x|\n      __r = yield(__k, __x)\n      __pair = Array.try_convert(__r)\n      raise TypeError, \"wrong element type #{__r.nil? || __r == true || __r == false ? __r.inspect : __r.class} (expected array)\" if __pair.nil?\n      raise ArgumentError, \"element has wrong array length (expected 2, was #{__pair.size})\" unless __pair.size == 2\n\n      out[__pair[0]] = __pair[1]\n    end\n    out\n  end\n")
+	b.WriteString("  # @dynamic\n  #: () { (Symbol, untyped) -> untyped } -> ::Hash[untyped, untyped]\n  def __to_h_block\n    out = {} #: ::Hash[untyped, untyped]\n    __to_h.each do |__k, __x|\n      __r = yield(__k, __x)\n      __pair = Array.try_convert(__r)\n      raise TypeError, \"wrong element type #{__r.nil? || __r == true || __r == false ? __r.inspect : __r.class} (expected array)\" if __pair.nil?\n      raise ArgumentError, \"element has wrong array length (expected 2, was #{__pair.size})\" unless __pair.size == 2\n\n      out[__pair[0]] = __pair[1]\n    end\n    out\n  end\n")
 	b.WriteString(kwHelpersSource(kind, full, members, types, inferred, ownKwInit)) // last, so the generated lines above keep their numbers
 	b.WriteString("end\n")
 	return b.String()
@@ -810,7 +810,7 @@ func kwHelpersSource(kind valueKind, full string, members []string, types []rbs.
 		reads[i] = "__kw[:" + m + "]"
 	}
 	list := "[" + strings.Join(syms, ", ") + "]"
-	b.WriteString("  #: (Hash[Symbol, untyped]) -> void\n  def self.__kw_check(__kw)\n")
+	b.WriteString("  #: (::Hash[Symbol, untyped]) -> void\n  def self.__kw_check(__kw)\n")
 	if kind == valueData {
 		fmt.Fprintf(&b, "    __miss = %s.reject { |__m| __kw.key?(__m) }\n", list)
 		b.WriteString("    raise ArgumentError, \"missing keyword#{__miss.size > 1 ? 's' : ''}: #{__miss.map(&:inspect).join(', ')}\" unless __miss.empty?\n")
