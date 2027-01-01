@@ -46,6 +46,16 @@ class SolveForward
     @buffer.slice(1, 3)
   end
 
+  # A callback: its name is known only at run time, so nothing seems to call it.
+  def on_word(word)
+    return :other unless own?(word)
+
+    :own
+  end
+
+  def notify(callback, word) = public_send(callback, word)
+  def own?(obj = self) = obj.is_a?(SolveForward)
+
   # Nothing calls it.
   def tokenize(buffer)
     [parse(buffer), @stack]
