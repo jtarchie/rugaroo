@@ -253,9 +253,10 @@ puts $words.size
 # rbs_inline: enabled
 puts :a + :b
 -- symbol_to_proc.rb --
-# error: main.rb:3: undefined method to_proc for Symbol
+# error: main.rb:4: undefined method to_proc for Symbol
 # rbs_inline: enabled
-puts :upcase.to_proc
+n = %w[upcase size].last.to_sym
+puts n.to_proc.call("a")
 -- sub_one_arg.rb --
 # error: main.rb:3: String#sub: wrong number of arguments (given 1, expected 2)
 # rbs_inline: enabled

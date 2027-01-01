@@ -326,6 +326,7 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 		return recv
 	}
 	f.noteElems(n)
+	n = f.boxOverDefault(n)
 	n = f.tallyInto(n, recv.typ)
 	f.widenIvarElem(n)
 	if e, ok := f.genInstanceEval(n, recv); ok {
@@ -881,6 +882,15 @@ func (f *fctx) dispatch(n parser.Node, recv expr, name string, args []parser.Nod
 		if e, ok := f.methodValueCall(n, recv, t, name, args, block); ok {
 			return e
 		}
+		if call, ok := n.(*parser.CallNode); ok && strEditName(f.c, name) && f.c.isStrObj(t.C) && t.C.lookup(name) == nil { // `h[:k].sub!(a, b)`, past the nil check
+			edit := &parser.CallNode{Location: call.Location, MessageLoc: call.MessageLoc, Name: name, Receiver: &exprNode{Node: call.Receiver, e: recv}, Block: block}
+			if len(args) > 0 {
+				edit.Arguments = &parser.ArgumentsNode{Location: call.Location, Arguments: args}
+			}
+			if e, ok := f.strObjBang(edit); ok {
+				return e
+			}
+		}
 		return f.classCall(n, t, recv, name, args, block)
 	case TVar:
 		if t.Name == "Self" && f.owner != nil {
@@ -1144,6 +1154,11 @@ func (f *fctx) genCallValue(n *parser.CallNode, expected Type) expr {
 		f.retHint, f.retHintNode = expected, n
 		defer func() { f.retHint, f.retHintNode = saved, savedNode }()
 	}
+	if expected != nil && isAny(expected) {
+		saved := f.anyValue
+		f.anyValue = n
+		defer func() { f.anyValue = saved }()
+	}
 	args := callArgs(n)
 	if !n.IsATTRIBUTE_WRITE() || len(args) == 0 {
 		return f.genCall(n, expected)
@@ -1314,6 +1329,9 @@ func (f *fctx) iterCallValue(n *parser.CallNode, recv expr) (expr, bool) {
 		return expr{}, false
 	}
 	e := f.resolve(recv.typ, n.Name)
+	if e != nil && n.Name == "zip" && e.M.File.isPrelude() {
+		e = f.resolveIter(n, recv.typ)
+	}
 	switch {
 	case e == nil || !e.M.Iterator:
 		return expr{}, false
@@ -1325,8 +1343,8 @@ func (f *fctx) iterCallValue(n *parser.CallNode, recv expr) (expr, bool) {
 		// a gem's own iterator: `@path = @config.traverse_directories_upwards(dir) do |d| ... break x if ... end`
 		// (rubocop's gemspec_filepath) is the break's value, nil when the method runs to its end (decision 475)
 		return f.brokenIterValue(n, recv), true
-	case n.Name == "cycle" && e.M.File != nil && e.M.File.isPrelude():
-		// a core `cycle` with a block runs, then is nil (decision 566)
+	case (n.Name == "cycle" || n.Name == "zip") && e.M.File != nil && e.M.File.isPrelude():
+		// a core `cycle` or `zip` with a block runs, then is nil (decisions 566, 389)
 		call := *n
 		call.Receiver = &exprNode{Node: n.Receiver, e: recv}
 		f.genStmt(&call, tail{})

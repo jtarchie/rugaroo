@@ -291,6 +291,9 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 		msg := "rugaroo: super in " + o.RubyName + "#" + f.m.Name + " without struct members"
 		return expr{x: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit(msg))))), typ: TVoid{}, stmt: true, noreturn: true}
 	}
+	if e, ok := f.strObjSuper(n, f.superArgs(n, args, forwarding)); ok {
+		return e
+	}
 	f.errorf(n, "super: no parent method %s", f.m.Name)
 	return expr{}
 }

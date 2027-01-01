@@ -79,3 +79,8 @@ rescue IndexError => e
 end
 require "solve_dedent"
 p SolveDedentNode.new(+"  a\n", SolveDedentNode.new(+"    b\n"), +"  c\\\n  d\n").walk(2)
+
+# values_at with a splat of unknown elements, on a Hash and on a list (decision 642).
+require "solve_picks"
+p SolvePicks.names(:a), SolvePicks.names([:b, :c])
+p SolvePicks.of_hash({ 1 => 2 }, [1, 5]), SolvePicks.of_list([7, 8, 9], [0..1, 5])

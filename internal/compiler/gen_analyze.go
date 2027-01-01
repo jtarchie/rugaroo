@@ -310,6 +310,16 @@ func (f *fctx) emptyRefinements() map[localKey]Type {
 		if t := f.refineTemplate(li); t != nil {
 			out[k] = t
 		}
+		if li.over != nil {
+			t := out[k]
+			if t == nil {
+				t = f.refined[k]
+			}
+			if t == nil {
+				t = li.typ
+			}
+			out[k] = withValues(t, li.over)
+		}
 	}
 	return out
 }

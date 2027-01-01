@@ -436,7 +436,11 @@ func (f *fctx) genIndexOpWrite(n *parser.IndexOperatorWriteNode) expr {
 		cur := f.holdLeft(n, attrRead(n.Receiver, "[]"), f.genMethodCall(n, recv, "[]", as, nil), n.Value)
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
 		val.x = f.pinX(val.x)
-		f.emitExprStmt(n, f.genMethodCall(n, f.readGuarded(n, recv), "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: val}), nil))
+		stored := val
+		if f.overDefault(n.Receiver, val.typ) {
+			stored = withNode(f.coerceToAny(val), TAny{})
+		}
+		f.emitExprStmt(n, f.genMethodCall(n, f.readGuarded(n, recv), "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: stored}), nil))
 		return expr{x: val.x, typ: val.typ, lit: val.lit, done: true}
 	}
 	if at, ok := recv.typ.(TClass); ok && at.C == f.c.classes["Array"] && len(as) == 1 && (isClass(at.Args[0], "Integer") || isClass(at.Args[0], "Float")) &&

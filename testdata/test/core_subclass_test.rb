@@ -824,4 +824,87 @@ module CoreSubclassTests
       assert_equal [[7], [7], [1], [3]], [OwnSet.new([1]).map { |x| x }, OwnSetKid.new([1]).sort, OwnSetKid.new([1]).to_a, PlainSetKid.new([3]).to_a]
     end
   end
+
+  class EditedText < String
+    attr_accessor :tag #: Integer?
+  end
+
+  class EditedKid < EditedText
+    def swap! = gsub!("a", "b")
+  end
+
+  class LoudText < String
+    def sub!(*args)
+      r = super
+      r && self << "!"
+    end
+  end
+
+  class StringBangTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(v) = v
+
+    def test_edits_answer_the_object
+      s = EditedText.new("aabbcc")
+      assert_same s, s.sub!("a", "x")
+      assert_same s, s.gsub!(/b/, "y")
+      assert_same s, s.tr!("c", "z")
+      assert_same s, s.squeeze!
+      assert_equal ["xayz", EditedText], [s.to_s, s.class]
+      assert_equal [nil, nil, nil, nil], [s.sub!("q", "x"), s.gsub!("q", "x"), s.tr!("q", "x"), s.squeeze!]
+    end
+
+    def test_a_change_to_the_same_text_is_a_change
+      s = EditedText.new("ab")
+      assert_same s, s.sub!("a", "a")
+      assert_same s, s.tr!("a", "a")
+      t = u(EditedText.new("ab"))
+      assert_same t, t.sub!("a", "a")
+      assert_same t, t.tr!("a", "a")
+    end
+
+    def test_untyped
+      s = u(EditedText.new("aabbcc"))
+      assert_same s, s.sub!("a", "x")
+      assert_same s, s.gsub!(/b/, "y")
+      assert_same s, s.tr!("c", "z")
+      assert_same s, s.squeeze!
+      assert_equal ["xayz", EditedText], [s.to_s, s.class]
+      assert_nil s.sub!("q", "x")
+      s.freeze
+      assert_raises(FrozenError) { s.sub!("x", "q") }
+      assert_equal "xayz", s.to_s
+    end
+
+    def test_held_in_a_hash
+      h = { k: EditedText.new("ab") }
+      h[:k]&.sub!("a", "z")
+      assert_equal ["zb"], h.values.map(&:to_s)
+    end
+
+    def test_a_subclass_of_a_subclass
+      s = EditedKid.new("aab")
+      s.tag = 1
+      assert_same s, s.swap!
+      assert_same s, s.squeeze!
+      assert_equal ["b", EditedKid, 1], [s.to_s, s.class, s.tag]
+      assert_nil s.swap!
+      d = s.dup
+      assert_equal [EditedKid, 1], [d.class, d.tag]
+      d << "a"
+      d.swap!
+      assert_equal %w[b bb], [s.to_s, d.to_s]
+      s.freeze
+      assert_equal [true, false, true], [s.frozen?, s.dup.frozen?, s.clone.frozen?]
+      assert_equal EditedKid, s.dup.class
+      assert_raises(FrozenError) { s.gsub!("b", "a") }
+    end
+
+    def test_super_in_an_override
+      s = LoudText.new("ab")
+      assert_same s, s.sub!("a", "b")
+      assert_equal "bb!", s.to_s
+      assert_nil s.sub!("q", "b")
+    end
+  end
 end

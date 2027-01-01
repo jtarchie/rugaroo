@@ -1002,3 +1002,66 @@ module UnionTests
     end
   end
 end
+
+module UnionTests
+  class SaysNil
+    attr_reader :ran #: Integer
+
+    def initialize
+      @ran = 0
+    end
+
+    def go
+      @ran += 1
+      nil
+    end
+  end
+
+  class AlsoNil < SaysNil
+  end
+
+  class OtherNil
+    attr_reader :ran #: Integer
+
+    def initialize
+      @ran = 0
+    end
+
+    def go
+      @ran += 1
+      nil
+    end
+  end
+
+  # A call every member answers with nil is a value, and runs once.
+  class AllNilTest < Minitest::Test
+    #: (SaysNil | OtherNil) -> untyped
+    def value(x)
+      r = x.go
+      r
+    end
+
+    #: (SaysNil | OtherNil) -> String
+    def shown(x) = [x.go, 1].inspect
+
+    #: (SaysNil | OtherNil) -> String
+    def passed(x) = x.go.inspect
+
+    def test_runs_once
+      [SaysNil.new, OtherNil.new].each do |x|
+        assert_nil value(x)
+        assert_equal 1, x.ran
+        assert_equal "[nil, 1]", shown(x)
+        assert_equal 2, x.ran
+        assert_equal "nil", passed(x)
+        assert_equal 3, x.ran
+      end
+    end
+
+    def test_a_local_declared_a_union_of_containers
+      x = [[], Set.new].first #: Array[Integer] | Set[Integer]
+      assert_equal 0, x.size
+      assert_nil x.sum(nil)
+    end
+  end
+end

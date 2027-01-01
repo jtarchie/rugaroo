@@ -600,6 +600,9 @@ func (f *fctx) wideValue(n parser.Node, name string, val expr) expr {
 // noteAliasOf records what n's value reads when that is a variable or an element: another name of one container.
 func (f *fctx) noteAliasOf(n *parser.LocalVariableWriteNode) {
 	info := f.localInfo(n.Name)
+	if f.pass == 1 && info != nil {
+		f.noteFoldedLit(n, info)
+	}
 	if f.pass != 1 || info == nil || !holdsFloat(info.typ) {
 		return
 	}
@@ -918,4 +921,165 @@ func (f *fctx) floatArm(recv expr, name string, at int, u TUnion, e expr) expr {
 		return e
 	}
 	return expr{x: goCall("Float", "", e.x), typ: f.cls("Float")}
+}
+
+// numberFold reports a fold from a number: `xs.inject(0) { |acc, x| ... }`, its accumulator typed acc.
+func numberFold(n *parser.CallNode, acc Type) bool {
+	return (n.Name == "inject" || n.Name == "reduce") && len(callArgs(n)) == 1 && isReal(acc)
+}
+
+// isReal is a number of MRI's own classes, or a union of them: what a fold over numbers of several classes may hold.
+func isReal(t Type) bool {
+	if u, ok := t.(TUnion); ok {
+		return !slices.ContainsFunc(u.Members, func(m Type) bool { return !isReal(m) })
+	}
+	return isClass(t, "Integer") || isClass(t, "Float") || isClass(t, "Rational") || isClass(t, "Complex")
+}
+
+// foldType is the accumulator type acc joined with got, what the block answers for it, where both are numbers.
+func foldType(acc, got Type) Type {
+	if got == nil || !isReal(got) {
+		return acc
+	}
+	return joinUnion(acc, got)
+}
+
+// foldRounds bounds the classes a fold's accumulator takes one after the other: Integer, Rational, Float, Complex.
+const foldRounds = 4
+
+// foldReturn is what the block of a fold from a number answers, block its type for an accumulator of a type; acc joined
+// with that is the accumulator (`floats.reduce(0) { |acc, x| acc + x }` is the 0 or a Float). A block that compiles only
+// with a wider one writes another class to its accumulator (`acc += x; acc`).
+func (f *fctx) foldReturn(acc Type, block func(Type) Type) Type {
+	var got Type
+	err := f.attempt(func() { got = block(acc) })
+	if err != nil {
+		was := acc
+		for _, k := range []string{"Float", "Rational", "Complex"} {
+			w := joinUnion(was, f.cls(k))
+			if !typeEq(w, was) && f.attempt(func() { got = block(w) }) == nil {
+				acc = w
+				break
+			}
+		}
+		if typeEq(acc, was) {
+			panic(*err)
+		}
+	}
+	for range foldRounds {
+		wide := foldType(acc, got)
+		if typeEq(wide, acc) {
+			break
+		}
+		acc, got = wide, block(wide)
+	}
+	return acc
+}
+
+// foldReturn is fctx.foldReturn for the graph: bt is what the block answers for the accumulator env has, and block asks
+// it again once env has a wider one.
+func (g *typeGraph) foldReturn(n *parser.CallNode, sig *BlockSig, bt Type, env map[string]Type, block func() Type) Type {
+	tv, ok := sig.Ret.(TVar)
+	if !ok || bt == nil || env[tv.Name] == nil || !numberFold(n, env[tv.Name]) {
+		return bt
+	}
+	for range foldRounds {
+		wide := foldType(env[tv.Name], bt)
+		if typeEq(wide, env[tv.Name]) {
+			break
+		}
+		env[tv.Name] = wide
+		bt = block()
+	}
+	return bt
+}
+
+// numbersRecv is recv, or the Array fctx.numbersRecv builds for a mixedFold.
+func (g *typeGraph) numbersRecv(m *Method, n *parser.CallNode, recv Type) Type {
+	if g.c.noFloatWiden || !g.userCode(m) {
+		return recv
+	}
+	eval := func(a parser.Node) Type { return g.eval(m, a) }
+	t := mixedFold(n, func(a parser.Node) bool { t := eval(a); return t != nil && isReal(t) }, eval)
+	if t == nil {
+		return recv
+	}
+	g.c.noteFloatWiden()
+	return TClass{C: g.c.classes["Array"], Args: []Type{t}}
+}
+
+// foldOps are the operators whose fold over numbers of some classes is a number of one of them.
+var foldOps = setOf("+", "-", "*")
+
+// mixedFold is the type of n's receiver, a literal Array of numbers of several classes that a fold from a number (given
+// as numbers reports of an argument) or by one of foldOps reads: `[1.5, 2].reduce(0) { |a, x| a + x }`. As a tuple or
+// an Array of untyped values, which other calls take it for, the sum of its elements would be untyped.
+func mixedFold(n *parser.CallNode, number func(parser.Node) bool, elem func(parser.Node) Type) Type {
+	if n.Name != "inject" && n.Name != "reduce" {
+		return nil
+	}
+	lit, ok := n.Receiver.(*parser.ArrayNode)
+	if !ok || len(lit.Elements) < 2 || slices.ContainsFunc(lit.Elements, isSplat) {
+		return nil
+	}
+	args := callArgs(n)
+	if len(args) > 0 {
+		if sym, ok := args[len(args)-1].(*parser.SymbolNode); ok && n.Block == nil && foldOps[sym.Unescaped.Value] {
+			args = args[:len(args)-1]
+		} else if n.Block == nil {
+			return nil
+		}
+	}
+	if len(args) > 1 || len(args) == 0 && n.Block != nil || len(args) == 1 && !number(args[0]) {
+		return nil
+	}
+	ts := make([]Type, len(lit.Elements))
+	for i, e := range lit.Elements {
+		if ts[i] = elem(e); ts[i] == nil || !isReal(ts[i]) {
+			return nil
+		}
+	}
+	if u := joinAllUnion(ts); isUnion(u) {
+		return u
+	}
+	return nil
+}
+
+// noteFoldedLit asks for an Array of its elements' union for a local a mixedFold reads (`xs = [1.5, 2]; xs.reduce(0) {
+// |a, x| a + x }`), as storeWider does: it stays untyped where the body does not compile so.
+func (f *fctx) noteFoldedLit(n *parser.LocalVariableWriteNode, info *localInfo) {
+	if _, lit := n.Value.(*parser.ArrayNode); !lit || f.c.noFloatWiden || info.annotated || info.param || info.noHoist || f.isParam(n.Name) || f.f == nil || f.f.isPrelude() || f.lenient() {
+		return
+	}
+	var t Type
+	if f.scopeCallsOn(n.Name, func(c *parser.CallNode) bool {
+		if c.Name != "inject" && c.Name != "reduce" {
+			return false
+		}
+		fold := *c
+		fold.Receiver = n.Value
+		t = f.mixedFoldOf(&fold)
+		return t != nil
+	}) {
+		info.wide = TClass{C: f.c.classes["Array"], Args: []Type{t}}
+	}
+}
+
+func (f *fctx) mixedFoldOf(n *parser.CallNode) Type {
+	return mixedFold(n, func(a parser.Node) bool { t := f.ownType(a); return t != nil && isReal(t) }, f.ownType)
+}
+
+// numbersRecv is n with the literal receiver of a mixedFold built as an Array of its elements' union, else nil.
+func (f *fctx) numbersRecv(n *parser.CallNode) *parser.CallNode {
+	if f.f == nil || f.f.isPrelude() || f.lenient() || f.c.noFloatWiden {
+		return nil
+	}
+	t := f.mixedFoldOf(n)
+	if t == nil {
+		return nil
+	}
+	f.c.noteFloatWiden()
+	c := *n
+	c.Receiver = &exprNode{Node: n.Receiver, e: f.genExpr(n.Receiver, TClass{C: f.c.classes["Array"], Args: []Type{t}})}
+	return &c
 }

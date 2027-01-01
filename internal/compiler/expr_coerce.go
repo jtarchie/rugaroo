@@ -276,7 +276,7 @@ func (f *fctx) coerceToUnion(n parser.Node, e expr, to TUnion) ast.Expr {
 				e.typ = f.cls("Float") // 1 where Float | String is expected is 1.0
 			}
 			if m := f.instantiationMember(e.typ, to); m != nil {
-				return f.coerce(n, e, m)
+				return goCall("any", "", f.coerce(n, e, m)) // a local declared with it is the union's any, not the member
 			}
 			if o, ok := e.typ.(TOpt); ok && f.instantiationMember(o.Elem, to) != nil {
 				return goCall(f.c.unionFn(to), "", f.coerce(n, e, TAny{})) // nil, or the element converted

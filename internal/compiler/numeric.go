@@ -335,14 +335,14 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 	return f.callEntry(n, fe, widen(recv), nodes, nil)
 }
 
-// ordersBy reports a core class's own `<`, `<=`, `>` or `>=` on values of type t, which MRI fails with "comparison of Float
+// ordersBy reports a core class's own `<`, `<=`, `>`, `>=`, `between?` or `clamp` on values of type t, which MRI fails with "comparison of Float
 // with nil failed" (ArgumentError) where any other operator's argument is a TypeError (decision 629).
 func ordersBy(m *Method, t Type) bool {
 	if m == nil || m.File == nil || !m.File.isPrelude() {
 		return false
 	}
 	switch m.Name {
-	case "<", "<=", ">", ">=":
+	case "<", "<=", ">", ">=", "between?", "clamp":
 	default:
 		return false
 	}
@@ -357,17 +357,18 @@ func cmpArg(goT string, x ast.Expr, t Type) ast.Expr {
 
 // untypedOrder is `x > v` on a core value with v untyped, v checked as ordersBy says.
 func (f *fctx) untypedOrder(recv expr, e *entry, args []parser.Node, block parser.Node) []parser.Node {
-	if f.pass != 2 || len(args) != 1 || block != nil || !ordersBy(e.M, recv.typ) {
+	if f.pass != 2 || len(args) == 0 || block != nil || !ordersBy(e.M, recv.typ) || slices.ContainsFunc(args, isSplat) {
 		return args
 	}
-	if _, ok := args[0].(*parser.SplatNode); ok {
-		return args
+	out := make([]parser.Node, len(args))
+	for i, n := range args {
+		a := f.plainAny(n, f.genExpr(n, recv.typ))
+		if isAny(a.typ) && !isUnknown(a.typ) && !isNilIdent(a.x) {
+			a = expr{x: cmpArg(f.c.goType(recv.typ), xOf(a), recv.typ), typ: recv.typ}
+		}
+		out[i] = &exprNode{Node: n, e: a}
 	}
-	a := f.plainAny(args[0], f.genExpr(args[0], recv.typ))
-	if isAny(a.typ) && !isUnknown(a.typ) && !isNilIdent(a.x) {
-		a = expr{x: cmpArg(f.c.goType(recv.typ), xOf(a), recv.typ), typ: recv.typ}
-	}
-	return []parser.Node{&exprNode{Node: args[0], e: a}}
+	return out
 }
 
 // numAnyOps are a number's methods whose result's class follows an argument known only at run time (`10 + json["price"]`):

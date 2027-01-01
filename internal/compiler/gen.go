@@ -48,6 +48,7 @@ type fctx struct {
 	asGiven          bool                          // enumAsGiven's own call
 	retHint          Type                          // the expected type of retHintNode's result, for type params its arguments leave open
 	retHintNode      parser.Node
+	anyValue         parser.Node // a call whose value an untyped slot takes, whatever its class (indexAny)
 	c                *Compiler
 	f                *File
 	owner            *Class
@@ -214,6 +215,8 @@ type localInfo struct {
 	seeded    bool       // a non-empty `[...]` open to widening: elems start with its own element type (decision 193)
 	filled    bool       // seeded by a gem's `Array.new(n, x)`: an untyped write widens it to untyped (decision 414)
 	elems     [2][]Type  // what those writes put in it: elements, or keys and values
+	hashLit   bool       // assigned a Hash literal with elements, which no write but overDefault's widens
+	over      Type       // what an open Hash.new(default)'s values are, where a store gives one of another class (overDefault)
 	wide      Type       // the container type its stores of Integers among Floats need (decision 652)
 	aliasOf   []aliasSrc // the locals, ivars and elements its writes read: another name of the same container
 	targs     [][]Type   // an open generic `X.new`: what later calls bind each type parameter to (decision 310)
