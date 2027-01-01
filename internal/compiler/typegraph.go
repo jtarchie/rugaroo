@@ -4618,8 +4618,8 @@ func (g *typeGraph) sendReaches(k *Class, cm *Method, args []Type, optionalOnly 
 	}
 	switch {
 	case optionalOnly && (cm.Kind == kindAttrWriter || cm.attrWriter) && len(args) == 1: // it may be `value=`: what it writes is unknown
-		g.flow("sw:"+ivarSlot(k, "@"+strings.TrimSuffix(cm.Name, "=")), TAny{})
-		g.flow(ivarSlot(k, "@"+strings.TrimSuffix(cm.Name, "=")), TAny{})
+		g.flow("sw:"+ivarSlot(k, attrIvar(cm.Name)), TAny{})
+		g.flow(ivarSlot(k, attrIvar(cm.Name)), TAny{})
 		if len(cm.Params) == 1 && cm.Params[0].Pending != "" {
 			g.flow(paramSlot(cm.Params[0].Pending), TAny{})
 		}

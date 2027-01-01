@@ -480,6 +480,9 @@ func (c *Compiler) classVarFrom(cls *Class, lex []*Class, name string) *Const {
 // ---- ivars
 
 func (f *fctx) ivar(n parser.Node, name string, assigned Type) *Ivar {
+	if f.owner == nil && f.c.topWhy != "" {
+		f.errorf(n, "instance variables are only supported in struct classes and modules%s", f.c.topWhy)
+	}
 	if f.owner == nil || f.owner.universal || !f.owner.isStruct() && !f.owner.IsModule && !f.owner.hashBase {
 		f.errorf(n, "instance variables are only supported in struct classes and modules")
 	}
@@ -509,7 +512,7 @@ func (f *fctx) ivar(n parser.Node, name string, assigned Type) *Ivar {
 		}
 		if f.discover && assigned != nil && !isNil(assigned) && !isVoid(assigned) {
 			assigned = subst(assigned, map[string]Type{"Self": TClass{C: f.owner}}) // `@me = self` in a generic body: the field holds the owner
-			if f.c.ivarReadFirst[ivarKey{f.owner, name}] {
+			if f.c.ivarReadFirst[ivarKey{f.owner, name}] || f.c.mayBeUnset(f.owner, name) {
 				assigned = optOf(assigned)
 			}
 			iv := f.c.declareIvar(f.owner, name, assigned, f.f, f.f.line(n.GetLocation().StartOffset))
@@ -629,6 +632,9 @@ func (f *fctx) readsUnassigned(name string) bool {
 	}
 	if w := f.c.initWritesOf(f.owner); f.m != nil && w.ivars[name] && !w.runs[f.m.Name] {
 		return true // initialize wrote it before this method could run (decision 394): nil here is discovery's order, not MRI's
+	}
+	if f.owner.RubyName == mainClass && f.c.topIvars != nil { // known from the order of main's statements (decision 667)
+		return true
 	}
 	if f.c.ivarReadFirst == nil {
 		f.c.ivarReadFirst = map[ivarKey]bool{}

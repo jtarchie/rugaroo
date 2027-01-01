@@ -114,6 +114,8 @@ type Compiler struct {
 	strToS                map[strKey]bool                   // keepToS: to_s calls whose value the program keeps, answered untyped
 	strSites              map[strKey]bool                   // options.strSites
 	strLoose              []strKey                          // options.strLoose
+	topIvars              *topIvars                         // the top-level defs moved to the object that holds main's ivars (decision 667)
+	topWhy                string                            // why one could not move, for its error
 	strLooseOn            bool                              // options.strLoose has some
 	strSoft               int                               // options.strSoft
 	strSeen               *[]strKey                         // options.strSeen
@@ -1465,6 +1467,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	tick("prelude")
 	c.evalSites = c.classEvalSites(opts.boot)
 	c.noteUnstableConsts(opts.boot)
+	c.topLevelIvars(sources)
 	for i, src := range sources {
 		if i == len(sources)-1 && opts.mainLast && opts.boot != nil { // load-time evals run before the program's main file (decision 204)
 			c.collectBootEvals(ctx, opts.boot.Evals)
@@ -1479,6 +1482,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		c.userFiles = append(c.userFiles, uf)
 		c.collectLazy(ctx, path, uf)
 	}
+	c.declareTopIvars()
 	c.collectGemEvals(ctx, true)
 	for _, uf := range c.userFiles {
 		c.keepGoing(func() { c.collectERB(ctx, uf) }) // templates need every constant collected (decision 111)

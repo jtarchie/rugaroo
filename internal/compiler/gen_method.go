@@ -394,6 +394,9 @@ func (c *Compiler) frameLabel(m *Method) string {
 			}
 		}
 	}
+	if owner.RubyName == mainClass { // a top-level def moved for its ivars (decision 667)
+		return "Object#" + name
+	}
 	if owner.metaOf != nil {
 		return owner.RubyName + "." + name
 	}

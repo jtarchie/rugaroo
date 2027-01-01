@@ -208,7 +208,12 @@ type fileBody struct {
 func (c *Compiler) mainBodies() ([]parser.Node, []fileBody) {
 	var prelude []parser.Node
 	own := map[*File][]parser.Node{}
+	first := map[*File][]parser.Node{} // the object of main's ivars, made before anything runs (decision 667)
 	for _, k := range c.constList {
+		if k.RubyName == mainObject {
+			first[k.File] = []parser.Node{&constInit{k: k}}
+			continue
+		}
 		if k.inMethod || k.inBody || k.inMain { // assigned where its method, its body's unit or its top-level statement runs
 			continue
 		}
@@ -240,7 +245,7 @@ func (c *Compiler) mainBodies() ([]parser.Node, []fileBody) {
 			return cmp.Compare(a.GetLocation().StartOffset, b.GetLocation().StartOffset)
 		})
 		mine = spliceIntoUnits(mine)
-		body := append([]parser.Node(nil), c.beginStmts[f]...)
+		body := slices.Concat(first[f], c.beginStmts[f])
 		for len(rest) > 0 || len(mine) > 0 {
 			if len(mine) > 0 && (len(rest) == 0 || mine[0].GetLocation().StartOffset < rest[0].GetLocation().StartOffset) {
 				body, mine = append(body, mine[0]), mine[1:]
@@ -487,7 +492,7 @@ func (c *Compiler) guardConsts() {
 		}
 		k := ci.k
 		k.guarded = k.guarded || linuxConst(k)
-		if !k.File.isPrelude() && (ran || c.initRuns(k, defs, done)) {
+		if !k.File.isPrelude() && k.RubyName != mainObject && (ran || c.initRuns(k, defs, done)) {
 			k.guarded, ran = true, true
 		}
 		done[k] = true

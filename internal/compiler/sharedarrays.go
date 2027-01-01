@@ -226,7 +226,7 @@ func (s *sharedArrays) call(file *File, scope parser.Node, v *parser.CallNode, a
 			s.put(at(v.Receiver), at(a))
 		}
 	case strings.HasSuffix(v.Name, "=") && len(as) == 1 && len(v.Name) > 1: // `x.name = v`: a writer
-		s.edge(sharedPlace{name: "@" + strings.TrimSuffix(v.Name, "=")}, at(as[0]))
+		s.edge(sharedPlace{name: attrIvar(v.Name)}, at(as[0]))
 	}
 	if v.Name == "merge" {
 		s.merges = append(s.merges, at(v.Receiver))
@@ -516,7 +516,7 @@ func (s *sharedArrays) markCall(v *parser.CallNode, depth int, sub func(parser.N
 		s.markPlace(sharedPlace{name: "ret:" + v.Name}, depth, false)
 	}
 	if len(callArgs(v)) == 0 { // an attr reader
-		s.markPlace(sharedPlace{name: "@" + v.Name}, depth, false)
+		s.markPlace(sharedPlace{name: attrIvar(v.Name)}, depth, false)
 	}
 	if v.Receiver == nil {
 		return
