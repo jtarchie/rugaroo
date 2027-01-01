@@ -2,6 +2,7 @@ GEM
   remote: https://rubygems.org/
   specs:
     abbrev (0.1.2)
+    ast (2.4.3)
     base64 (0.3.0)
     benchmark (0.5.0)
     bigdecimal (4.0.1)
@@ -54,6 +55,9 @@ GEM
     observer (0.1.2)
     ostruct (0.6.3)
     pairing_heap (3.1.2)
+    parser (3.3.14.0)
+      ast (~> 2.4.1)
+      racc
     prime (0.1.4)
       forwardable
       singleton
@@ -155,6 +159,7 @@ DEPENDENCIES
   observer (= 0.1.2)
   ostruct (= 0.6.3)
   pairing_heap (~> 3.1)
+  parser (= 3.3.14.0)
   prime (~> 0.1.4)
   prism (= 2.1.0)
   pstore (~> 0.2.1)
@@ -177,9 +182,11 @@ DEPENDENCIES
 
 CHECKSUMS
   abbrev (0.1.2) sha256=ad1b4eaaaed4cb722d5684d63949e4bde1d34f2a95e20db93aecfe7cbac74242
+  ast (2.4.3) sha256=954615157c1d6a382bc27d690d973195e79db7f55e9765ac7c481c60bdb4d383
   base64 (0.3.0) sha256=27337aeabad6ffae05c265c450490628ef3ebd4b67be58257393227588f5a97b
   benchmark (0.5.0) sha256=465df122341aedcb81a2a24b4d3bd19b6c67c1530713fd533f3ff034e419236c
   bigdecimal (4.0.1) sha256=8b07d3d065a9f921c80ceaea7c9d4ae596697295b584c296fe599dd0ad01c4a7
+  bundler (4.1.0) sha256=d7b7a797b988e544a0677a9c6ed78146f2f63d05ae1af8bc7d9426cf88b46377
   connection_pool (3.0.3) sha256=e0f8ee3ee0039396753e06e8a2dde0ef028e40f7df29e97f57da7577c489cb5e
   csv (3.3.5) sha256=6e5134ac3383ef728b7f02725d9872934f523cb40b961479f69cf3afa6c8e73f
   cuba (4.0.3) sha256=c67e3bc476719518cfbc5002273a8a9480a9f86a375ab0ce5c95aacfc7e24589
@@ -211,6 +218,7 @@ CHECKSUMS
   observer (0.1.2) sha256=d8a3107131ba661138d748e7be3dbafc0d82e732fffba9fccb3d7829880950ac
   ostruct (0.6.3) sha256=95a2ed4a4bd1d190784e666b47b2d3f078e4a9efda2fccf18f84ddc6538ed912
   pairing_heap (3.1.2) sha256=b78986e392cf9d6d67c51d434289bcc78656ce6254d637c04ee35b185ebf015b
+  parser (3.3.14.0) sha256=62f8f76af7b919425ee2d811880e9dcb8011ab40bfd59970dfb583141697e58f
   prime (0.1.4) sha256=4d755ebf7c2994a6f3a3fee0d072063be3fff2d4042ebff6cd5eebd4747a225e
   prism (2.1.0) sha256=1c0a7c6dea0e93183390fb123f007564dbe663198e2f86ad87204151147601f3
   prism (2.1.0-arm64-darwin) sha256=2d0c2e3e011cfd89c041940907d3ff3def379d7b0f2ba158d1d42238e8ad8afc

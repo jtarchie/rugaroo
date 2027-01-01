@@ -65,6 +65,9 @@ gem "observer", "0.1.2"
 gem "ostruct", "0.6.3"
 gem "racc", "1.8.1" # TestTraceRacc runs a racc-generated parser
 
+# example 150: the parser gem
+gem "parser", "3.3.14.0"
+
 # Bundled gems ruby/spec's library/ directories exercise (decision 409): pinned to what Ruby 4.0.10 (.mri-version, decision 413) bundles, so the spec
 # numbers in docs/support.md name one version. rugaroo compiles them unmodified, as installed gems.
 gem "drb", "~> 2.2.3"

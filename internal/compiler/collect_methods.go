@@ -77,7 +77,7 @@ func (c *Compiler) linkAliases(ctx context.Context) {
 		// a Hash subclass's alias of a Hash method stays Hash's (a free func on the embedded Hash, decision 165), under the new name
 		fromHash := a.cls.hashBase && e.Owner == a.cls.Super && e.M.Node != nil && (e.M.Kind == kindDef || e.M.Kind == kindPrimitive)
 		if !fromHash && (len(e.Owner.TypeParams) > 0 || e.M.Node == nil || e.M.Kind != kindDef || containsSuper(e.M.Node.Body)) {
-			if c.gemFile(a.f) { // a forwarder instead of a copy: differs from MRI only if the old name is redefined later
+			if c.gemFile(a.f) { // a forwarder instead of a copy
 				c.aliasForwarder(ctx, a, e)
 				continue
 			}
@@ -116,7 +116,19 @@ func (c *Compiler) aliasForwarder(ctx context.Context, a pendingAlias, e *entry)
 	if !isIdentMethod(a.oldName) {
 		call = "self.send(:" + strconv.Quote(a.oldName) + ", " + fwd + ")"
 	}
+	above := redefined(a.cls, a.oldName)
+	if above { // ast's `alias original_dup dup` over its own `def dup = self`: the inherited one, as MRI's alias keeps it
+		call = "super(" + fwd + ")"
+	}
 	c.addForwarderSig(ctx, a, sig, "("+params+") = "+call)
+	if m := a.cls.Methods[a.newName]; above && m != nil {
+		m.superOf = a.oldName
+	}
+}
+
+// redefined reports a def of name in cls or below it.
+func redefined(cls *Class, name string) bool {
+	return cls.Methods[name] != nil || slices.ContainsFunc(cls.Subclasses, func(k *Class) bool { return redefined(k, name) })
 }
 
 // addForwarderSig is addForwarder with a `#: sig` annotation above the def; none when sig is empty.

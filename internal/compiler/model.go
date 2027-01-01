@@ -195,6 +195,7 @@ type Method struct {
 	ivarUse      *bool                // mentionsIvar's answer, once asked
 	attrWriter   bool                 // an unannotated attr_writer/attr_accessor's `def x=(v) = @x = v` (addModuleAttr)
 	aliasOf      string               // an alias's copy: the name its body was defined under, which its `super` looks up (decision 444)
+	superOf      string               // an alias's forwarder to an inherited method the class redefines: the name its super calls
 	pendingIdx   map[int]pendingParam // sig param index → a parameter typed from use (decision 146)
 	pendingBlock []pendingParam       // the block's parameters, typed from the yields
 	// yields that disagree on their count, reported at the yield (yieldShape)

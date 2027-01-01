@@ -157,6 +157,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	inf.ClassVars = g.classVars()
 	inf.OpenIvars = g.openIvars()
 	inf.NamedIvars = g.namedIvars()
+	inf.NilIvars = g.nilIvars()
 	inf.DeadWriters = g.deadWriters()
 	inf.OverrideRets = g.overrideRets()
 	blocks := g.fillBlocks(inf)
@@ -489,6 +490,9 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 	if f := g.litParam(k, s, read); f != nil {
 		s = f
 	}
+	if g.gemKey[k] {
+		s = g.withOwn(k, s, read)
+	}
 	if s == nil && g.resolved { // only uses holding untyped: a user parameter's type (decision 447), a gem's untyped (361)
 		if read {
 			s = g.read(weakSlot(k))
@@ -518,6 +522,28 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 		return s
 	}
 	return g.join(s, d)
+}
+
+// withOwn is s, what the callers of a gem's method pass as k, widened by what the method assigns to it.
+func (g *typeGraph) withOwn(k pendingKey, s Type, read bool) Type {
+	var own Type
+	if read {
+		own = g.read(ownSlot(k))
+	} else if n := g.nodes[ownSlot(k)]; n != nil {
+		own = n.t
+	}
+	switch {
+	case own == nil:
+		return s
+	case s != nil:
+		return g.join(s, own)
+	case !g.resolved:
+		return nil
+	}
+	if g.whyAny[paramSlot(k)] == "" {
+		g.whyAny[paramSlot(k)] = "only its own method's assignments type it, and no call"
+	}
+	return TAny{}
 }
 
 // walkKey names m across compiles, where its *Method does not last.
@@ -2241,7 +2267,7 @@ func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
 	var e *entry
 	func() {
 		defer func() { _ = recoverGraph(recover()) }() // inheritedSig reports what it cannot resolve as a compile error
-		e = g.c.inheritedSig(m)
+		e = g.c.superSig(m)
 	}()
 	if e == nil && m.Owner.Super != nil { // a definition a module of the superclass brings
 		e = m.Owner.Super.lookup(m.Name)
@@ -3646,12 +3672,22 @@ func (g *typeGraph) reassigned(m *Method, name string, v Type) {
 			v = elemOf(v)
 		}
 		if holdsAny(v) && !isAny(v) { // as a call's argument holding untyped: left out of the join
-			g.flow(weakSlot(p.Pending), v)
+			if !g.gemKey[p.Pending] { // it alone would type a parameter no call does
+				g.flow(weakSlot(p.Pending), v)
+			}
+			continue
+		}
+		if g.gemKey[p.Pending] {
+			g.flow(ownSlot(p.Pending), v)
 			continue
 		}
 		g.flow(paramSlot(p.Pending), v)
 	}
 }
+
+// ownSlot holds what a gem's method assigns to its own parameter. It widens what callers pass and says nothing with no
+// caller: racc's `__send__(method_id, vals, stack, vals[0])` passes anything as the `result` that `result = Node.new` writes.
+func ownSlot(k pendingKey) string { return "ow:" + string(k) }
 
 // newBlock evaluates the block given to Foo.new: its parameters are what initialize's signature or its yields pass.
 func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self Type) {

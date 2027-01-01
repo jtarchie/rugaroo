@@ -252,6 +252,7 @@ func (c *Compiler) walkIvarClasses() {
 	const walks = 3 // a type crosses one class per walk: Lexer reads LexerStrings' ivars through its methods' results
 	c.discovering = true
 	for range walks {
+		c.widenNilIvars()
 		for _, cls := range c.classList {
 			for _, iv := range cls.Ivars {
 				iv.elems = [2][]Type{} // the last round's, when every ivar has a type
