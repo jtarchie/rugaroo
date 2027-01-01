@@ -86,6 +86,7 @@ type solveState struct {
 	NilIvars     map[string]bool     // a gem's ivars some write stores nil in, by "Class@name", as the graph sees it (decision 659)
 	NamedIvars   typeMap[string]     // a gem's ivar read by name, by "Class@name", as the graph types its holders' writes (decision 643)
 	OverrideRets typeMap[string]     // what the unannotated overrides of a gem's inferred method answer, by its walkKey (decision 650)
+	Rets         typeMap[string]     // what each unannotated method of the program's own answers, by its walkKey (decision 629)
 	RecvAt       typeMap[string]     // a cache hit's only: the receiver types the cold final pass found, by callKey, as its nodes are another process's
 }
 

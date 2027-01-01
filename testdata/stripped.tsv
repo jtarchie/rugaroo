@@ -1,51 +1,60 @@
 program	test	error
-example/014_uncaught		method go is recursive and no path returns a typed value without recursing; annotate its return type (`# @rbs return: T`)
-example/025_resty		method location returns both Hash[untyped, untyped] and Hash[String, String]; annotate its return type (`# @rbs return: T`)
+example/025_resty		equal? compares Hash[String, singleton(Resty::Action)] with Hash[String, singleton(Resty::NullController::NullAction)]: of two element types, so one is a converted copy and never the other; give both one type (`#: T`)
 example/032_resty_reflective		blocks on untyped receivers are not supported: `headers` is untyped; annotate where it comes from (`#: T`)
 example/044_procs		blocks on untyped receivers are not supported: `list` is untyped; annotate where it comes from (`#: T`)
-example/054_fileutils		nil where String is expected
 example/058_logger		^(untyped, untyped, untyped, untyped) -> String where Logger::Formatter | ^(String, Time, String?, untyped) -> String | nil is expected
 example/062_tsort		blocks on untyped receivers are not supported: `@deps.fetch(node, [])` is untyped; annotate where it comes from (`#: T`)
-example/068_catch_throw		possibly-nil Integer? where Integer is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `r`
 example/074_forwardable		def_delegators: the type of @songs must be declared to delegate to it (`# @rbs @songs: T`, or `@songs = ... #: T` in initialize)
 example/083_pp		blocks on untyped receivers are not supported: parameter q of pretty_print is untyped, as no call gives it one type; annotate it (`# @rbs q: T`)
 example/097_marshal		blocks on untyped receivers are not supported: `copy.items` is untyped; annotate where it comes from (`#: T`)
 example/108_proc_instance_eval		instance_eval on a Proc that does not escape cannot rebind self (decision 164)
 example/114_class_body_locals		constant Limits::BYTES is assigned inside its class body's statements (a local it reads, a begin or a block): give it a type (`#: T`, or `BYTES: T` in a .rbs file)
 example/128_yaml		blocks on untyped receivers are not supported: `posts` is untyped; annotate where it comes from (`#: T`)
-example/133_string_setbyte		possibly-nil Integer? where Integer is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `x`
 example/135_roundhouse_blog		blocks on untyped receivers are not supported: parameter article of show_into is untyped, as no call gives it one type; annotate it (`# @rbs article: T`)
 example/144_redis_client		blocks on untyped receivers are not supported: parameter values of list is untyped, as no call gives it one type; annotate it (`# @rbs values: T`)
-example/146_sidekiq		blocks on untyped receivers are not supported: `waiting` is untyped; annotate where it comes from (`#: T`)
+example/146_sidekiq		instance variable @lists has no known type; assign it in initialize or add `# @rbs @lists: T`
 run/array_count_override		yield in a method whose signature has no block
-run/control_uncaught		method deep is recursive and no path returns a typed value without recursing; annotate its return type (`# @rbs return: T`)
 run/dynamic_send_lists		blocks on untyped receivers are not supported: `yield` is untyped; annotate where it comes from (`#: T`)
 run/gem_inference		undefined method call for tuple [Array[Integer], String?] (a member of [Array[Integer], String?] | ^(untyped) -> untyped)
 run/gem_lenient		undefined method next for PrimeishLast (a member of Enumerator[Integer] | PrimeishGen | PrimeishLast | nil)
 run/object_single_forwardable		def_delegator: names needs a return type annotation to be delegated through
 run/strbuf_ivar_output		out='s parameter out is a String?, and a String appended to through an alias reaches it (decision 543): only a String parameter can be mutable
 run/strbuf_untyped_holders		global variable $log is first assigned here: annotate it (`$log = v #: T`)
-run/string_untyped_edits		undefined method << for Hash[Symbol, String] (a member of Hash[Symbol, String] | String)
+run/string_untyped_edits		undefined method << for Hash[Symbol, String] (a member of Hash[Symbol, String] | Integer | String)
 run/struct_object_members		Array[Symbol] where Symbol is expected
-test/array		method evens returns both Array[untyped] and Array[Integer]; annotate its return type (`# @rbs return: T`)
+test/array	test_assignment	Array[Integer] where Integer is expected (argument 2 is Array[Integer] | Integer | Range[Integer] | String, and Array[Integer] is a member; narrow it first) (argument 1 is Array[Integer] | Integer | Range[Integer] | String, and Array[Integer] is a member; narrow it first)
+test/array	test_each_re_reads_the_length	String where Integer is expected (a member of Integer | Symbol)
+test/array	test_fetch_with_a_nil_default	undefined method fetch for ArrayTests::ToAPair (a member of ArrayTests::ToAPair | Array[Integer] | Enumerator[Integer] | MatchData | Range[Integer] | nil)
+test/array	test_first_last_take_drop_dup	undefined method first for Float (a member of Array[Array[Integer] | Integer | String] | Array[Array[Integer] | Integer] | Array[Integer] | Array[String] | Float | Integer | String | Symbol | nil)
+test/array	test_nested_blocks	blocks on untyped receivers are not supported: `row` is untyped; annotate where it comes from (`#: T`)
+test/array	test_section_0	undefined method size for Float (a member of Array[Array[Integer] | Integer | String] | Array[Array[Integer] | Integer] | Array[Integer] | Array[String] | Float | Integer | String | Symbol | nil)
+test/array	test_slices_copy	undefined method [] for Float (a member of Array[Array[Integer] | Integer | String] | Array[Array[Integer] | Integer] | Array[Integer] | Array[String] | Float | Integer | String | Symbol | nil)
+test/array	test_untyped_argument	Integer where Array[untyped] is expected (argument 1 is Array[Float | Integer | String | nil] | Array[Float] | Array[Integer | String] | Array[Integer?] | Integer, and Integer is a member; narrow it first)
+test/array	test_untyped_plus_mixed	[Integer, Integer] where Array[String] is expected
 test/control		only &:symbol, a Proc, a Method and a method's own &block are supported as block arguments
 test/dynamic		blocks on untyped receivers are not supported: parameter a of total_of is untyped, as no call gives it one type; annotate it (`# @rbs a: T`)
-test/enumerable	test_sort_block_sorted_same_elements	possibly-nil Integer? where Integer is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `a.first`
 test/enumerator		method each yields 1 values here and 0 before; annotate its block (`#: (...) { (T, ...) -> void } -> R`)
-test/ffi	test_callback_closure_reuse	results is assigned both Array[untyped] and Array[Integer]
 test/fileutils	test_verbose_messages_match_mri	fu_err with a block is an iterator and can only be used as a statement
 test/globals		cannot infer the type of constant $globals_label; annotate it with `#: T`
-test/hash		method fib is recursive and no path returns a typed value without recursing; annotate its return type (`# @rbs return: T`)
-test/helper_names		Self where Integer is expected
+test/hash		String where Integer is expected
+test/infer		blocks on untyped receivers are not supported: `fn.params` is untyped; annotate where it comes from (`#: T`)
 test/json		Array[Array[Integer] | Integer] where Array[Integer] | Integer is expected
-test/number		possibly-nil Integer? where Integer is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `o.v`
+test/number	test_accumulating	Time where Integer is expected (argument 1 is Float | Integer | Time, and Time is a member; narrow it first)
+test/number	test_arithmetic	Time where Integer is expected (argument 1 is Float | Integer | Time, and Time is a member; narrow it first)
+test/number	test_bool_operators_and_conversions	undefined method & for Float (argument 1 is Boolean | Float | Integer | String | nil, and Boolean is a member; narrow it first) (a member of Boolean | Float | Integer | String | nil)
+test/number	test_comparable_on_numbers	undefined method between? for Boolean (a member of Boolean | Float | Integer | String | nil)
+test/number	test_comparisons	Time where Integer is expected (argument 1 is Float | Integer | Time, and Time is a member; narrow it first)
+test/number	test_counts_are_cut	Time where Integer is expected (argument 1 is Float | Integer | Time, and Time is a member; narrow it first)
+test/number	test_floats	Rational where Float | Integer | String is expected
+test/number	test_numbers_through_untyped	undefined method + for Boolean (a member of Boolean | Float | Integer | String | nil)
+test/number	test_refused	NumberTests::CoerceNone where Integer is expected
+test/number	test_time	Time where Integer is expected (argument 1 is Float | Integer | Time, and Time is a member; narrow it first)
+test/number	test_to_s_keeps_its_argument	String#to_s: wrong number of arguments (given 1, expected 0) (a member of Integer | String | nil)
 test/object		def_delegators: the type of @cards must be declared to delegate to it (`# @rbs @cards: T`, or `@cards = ... #: T` in initialize)
 test/pattern	test_static_arms	deconstruct must return an Array, not Integer
 test/rxjson	test_untyped_integer_subject_raises	Integer where String is expected
 test/rxjson	test_untyped_nil_and_symbol_subjects	nil where String is expected
 test/rxjson	test_untyped_receivers_and_arguments	Integer where String is expected
-test/socket	test_connect_errors	possibly-nil String? where String is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `msg`; parameter s takes its type from the call at socket_test.rb (decision 146): annotate it to take both
-test/socket	test_udp	possibly-nil String? where String is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `msg`
 test/stdlib		blocks on untyped receivers are not supported: `__getobj__` is untyped; annotate where it comes from (`#: T`)
 test/string	test_arity_and_argument_types_are	String#reverse: wrong number of arguments (given 1, expected 0)
 test/string	test_respond_to_send_and_class	undefined method * for Symbol (a member of String | Symbol | nil)

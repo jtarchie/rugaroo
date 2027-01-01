@@ -69,6 +69,11 @@ func (c *Compiler) declareIvar(cls *Class, name string, t Type, f *File, line in
 			}
 		}
 	}
+	if f != nil && c.userFile(f) {
+		if k := c.namingAncestor(cls, name); k != nil {
+			cls, t = k, optOf(t)
+		}
+	}
 	if cls.IsModule {
 		if iv := c.coIncludedIvar(cls, name, t, f, line); iv != nil {
 			return iv
@@ -103,6 +108,30 @@ func (c *Compiler) subclassIvar(cls *Class, name string) *Ivar {
 		return iv
 	}
 	return nil
+}
+
+// namingAncestor is the topmost of the program's own superclasses of cls with a method that names @name, which only
+// subclasses assign: it owns the one field, nilable, that each of them writes. hoistReadIvars moved up the field of the
+// first subclass alone, so the reader answered nil for the others' instances (decision 574).
+func (c *Compiler) namingAncestor(cls *Class, name string) *Class {
+	var top *Class
+	for k := cls.Super; k != nil; k = k.Super {
+		if k.File == nil || !c.userFile(k.File) || !k.isStruct() {
+			continue
+		}
+		for _, m := range k.MethodList {
+			if m.Node == nil || m.Owner != k {
+				continue
+			}
+			found := false
+			c.eachIvarName(m.Node.Body, func(x string, _ parser.Node) { found = found || x == name })
+			if found {
+				top = k
+				break
+			}
+		}
+	}
+	return top
 }
 
 func (c *Compiler) findIvar(cls *Class, name string) *Ivar {

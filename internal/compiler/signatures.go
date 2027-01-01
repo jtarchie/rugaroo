@@ -751,7 +751,7 @@ func (c *Compiler) joinReturns(m *Method, ts []Type, ret Type) Type {
 			ret = t
 			continue
 		}
-		j, ok := join(ret, t)
+		j, ok := joinRet(ret, t)
 		if !ok && c.pruneGems && c.gemFile(m.File) { // a gem's method returning an Enumerator or self: untyped (decision 172)
 			j, ok = TAny{}, true
 			m.retWhy = "returns both " + typeString(ret) + " and " + typeString(t)
@@ -774,7 +774,40 @@ func (c *Compiler) joinReturns(m *Method, ts []Type, ret Type) Type {
 		}
 		ret = j
 	}
-	return ret
+	return eraseUnknown(ret)
+}
+
+// emptyRet is t, the type of the returned value n, its elements not known yet where n is a literal `[]` or `{}`: nothing
+// else holds that container, so it takes the type of what the other paths return (joinRet). Not in a gem, whose returns
+// of two container types are untyped (decision 172).
+func (f *fctx) emptyRet(n parser.Node, t Type) Type {
+	k, ok := t.(TClass)
+	if !ok || n == nil || f.lenient() || !isEmptyBrackets(n) || !allAny(k.Args) {
+		return t
+	}
+	return TClass{C: k.C, Args: slices.Repeat([]Type{tgUnknown}, len(k.Args))}
+}
+
+// joinRet is join for two returned values, where an emptyRet is the other's container (decision 629).
+func joinRet(a, b Type) (Type, bool) {
+	ka, ok1 := stripOpt(a).(TClass)
+	kb, ok2 := stripOpt(b).(TClass)
+	if !ok1 || !ok2 || ka.C != kb.C || len(ka.Args) == 0 || len(ka.Args) != len(kb.Args) {
+		return join(a, b)
+	}
+	var j Type
+	switch {
+	case isUnknown(ka.Args[0]):
+		j = kb
+	case isUnknown(kb.Args[0]):
+		j = ka
+	default:
+		return join(a, b)
+	}
+	if isOpt(a) || isOpt(b) {
+		j = optOf(j)
+	}
+	return j, true
 }
 
 // retFailed answers inferRet for a body that did not compile, or re-panics its error.
@@ -797,9 +830,16 @@ func (c *Compiler) retFailed(m *Method, nw int, err *compileError) {
 // inferRecursive: as spinel does, a recursive call's unknown value drops out of the first join, then the join is iterated to a fixpoint (decision 355).
 func (c *Compiler) inferRecursive(m *Method, run func(drop bool), ts *[]Type) {
 	run(true)
-	ret := joinReturns(nil, *ts)
-	if ret == nil || isAny(ret) {
+	untyped := func() {
 		c.errorf(m.File, m.Node, "method %s is recursive and no path returns a typed value without recursing; annotate its return type (`# @rbs return: T`)", m.Name)
+	}
+	ret := joinReturns(nil, *ts)
+	guess := ret == nil || isAny(ret)
+	if guess { // what the type graph solved, else nil: no path returns at all, so there is no value to be wrong about
+		ret = c.graphRet(m, ret)
+		if ret == nil {
+			untyped()
+		}
 	}
 	var fresh []*Method
 	for _, x := range c.inferredMethods() {
@@ -813,7 +853,13 @@ func (c *Compiler) inferRecursive(m *Method, run func(drop bool), ts *[]Type) {
 		for _, x := range fresh { // a cycle's other methods typed themselves against the last candidate (a 3-cycle kept a stale nil)
 			x.Ret = nil
 		}
-		run(false)
+		err := catchCompileError(func() { run(false) })
+		if err != nil && guess {
+			untyped()
+		}
+		if err != nil {
+			panic(*err)
+		}
 		next := joinReturns(ret, *ts)
 		if typeString(next) == typeString(ret) {
 			return
@@ -821,6 +867,20 @@ func (c *Compiler) inferRecursive(m *Method, run func(drop bool), ts *[]Type) {
 		ret = next
 	}
 	c.errorf(m.File, m.Node, "method %s is recursive and its return type does not settle (last %s); annotate it (`# @rbs return: T`)", m.Name, ret)
+}
+
+// graphRet is the first candidate for a recursive method whose returns that do not recurse join to ret, nil or untyped:
+// the type graph's answer, nil where no path returns without recursing, nothing (nil) where the graph has none.
+func (c *Compiler) graphRet(m *Method, ret Type) Type {
+	if c.infer != nil {
+		if t, ok := c.infer.Rets[walkKey(m)]; ok {
+			return c.rehome(t)
+		}
+	}
+	if ret == nil {
+		return TNil{}
+	}
+	return nil
 }
 
 // joinReturns leaves out a type that does not join: inferRet's final join reports it.
@@ -831,7 +891,7 @@ func joinReturns(ret Type, ts []Type) Type {
 		}
 		if ret == nil {
 			ret = t
-		} else if j, ok := join(ret, t); ok {
+		} else if j, ok := joinRet(ret, t); ok {
 			ret = j
 		}
 	}

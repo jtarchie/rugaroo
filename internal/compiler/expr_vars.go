@@ -274,9 +274,55 @@ func (f *fctx) provisionalIvarValue(n *parser.InstanceVariableWriteNode, val exp
 	case iv != nil:
 		return expr{x: f.coerceSite("ivar "+iv.Name, n, val, iv.Type), typ: iv.Type}, iv.Type
 	case f.discover:
+		if k := (ivarKey{f.owner, n.Name}); !f.c.ivarReadFirst[k] && f.m != nil && setsFirst(f.m, n) {
+			if f.c.ivarInitFirst == nil {
+				f.c.ivarInitFirst = map[ivarKey]bool{}
+			}
+			f.c.ivarInitFirst[k] = true
+		}
 		return val, nil
 	}
 	return val, val.typ
+}
+
+// setsFirst: m is an initialize that always runs the ivar write n, before anything could read the ivar: n is one of
+// its own statements, and nothing up to it returns or calls a method of self.
+func setsFirst(m *Method, n *parser.InstanceVariableWriteNode) bool {
+	if m.Name != "initialize" || m.Node == nil {
+		return false
+	}
+	body, _ := m.Node.Body.(*parser.StatementsNode)
+	for body != nil && len(body.Body) == 1 { // `def initialize(v) = (@v = v)`
+		p, ok := body.Body[0].(*parser.ParenthesesNode)
+		if !ok {
+			break
+		}
+		body, _ = p.Body.(*parser.StatementsNode)
+	}
+	if body == nil {
+		return false
+	}
+	var leaves func(parser.Node) bool
+	leaves = func(n parser.Node) bool {
+		switch n := n.(type) {
+		case *parser.ReturnNode, *parser.SuperNode, *parser.ForwardingSuperNode, *parser.YieldNode, *parser.SelfNode:
+			return true
+		case *parser.CallNode:
+			if n.Receiver == nil {
+				return true
+			}
+		}
+		return slices.ContainsFunc(n.CompactChildNodes(), leaves)
+	}
+	for _, st := range body.Body {
+		if leaves(st) {
+			return false
+		}
+		if st == parser.Node(n) {
+			return true
+		}
+	}
+	return false
 }
 
 // genIvarRead is an @x read: narrowed, an includer's by name, nil before discovery types it, else the field.

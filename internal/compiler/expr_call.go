@@ -518,6 +518,9 @@ func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []pars
 	if name == "__getobj__" && len(args) == 0 && block == nil {
 		return f.getobjCall(n, recv)
 	}
+	if name == "equal?" && len(args) == 1 {
+		f.checkSameObject(n, recv, args[0])
+	}
 	if k := f.valueAnnRecv(recv); k != nil && slices.Contains(valueOps, name) {
 		f.errorf(n, "%s on %s, a # @value class: its copies have no identity and cannot be changed (decision 441)", name, k.RubyName)
 	}
@@ -535,6 +538,20 @@ func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []pars
 		return e
 	}
 	return f.genMethodCall1(n, recv, name, args, block)
+}
+
+// checkSameObject refuses `a.equal?(b)` in the program's own code where a and b are the same container class with other
+// element types. Each is its own Go type, so where Ruby holds one object the program holds a converted copy beside it,
+// and the answer would be false whatever Ruby says (decision 526).
+func (f *fctx) checkSameObject(n parser.Node, recv expr, arg parser.Node) {
+	a, ok := stripOpt(recv.typ).(TClass)
+	if !ok || len(a.Args) == 0 || !f.c.userFile(f.f) {
+		return
+	}
+	b, ok := stripOpt(f.probeType(arg, nil)).(TClass)
+	if ok && a.C == b.C && !typeEq(a, b) {
+		f.errorf(n, "equal? compares %s with %s: of two element types, so one is a converted copy and never the other; give both one type (`#: T`)", a, b)
+	}
 }
 
 // gemCallValue is a gem call whose value MRI decides when it runs (decision 444): `<=>` of Arrays, nil where two

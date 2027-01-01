@@ -305,10 +305,17 @@ def use(k) = nil
 #: () -> self
 def me = nil
 -- inferred_return_recursive.rb --
-# error: main.rb:3: method spin is recursive and no path returns a typed value without recursing
-# @rbs n: Integer
-def spin(n) = spin(n + 1)
+# error: main.rb:4: method spin is recursive and no path returns a typed value without recursing
+#: (untyped) -> untyped
+def any(x) = x
+def spin(n) = n > 3 ? any(n) : spin(n + 1)
 puts spin(5)
+-- equal_of_a_converted_copy.rb --
+# error: main.rb:3: equal? compares Hash[untyped, untyped] with Hash[String, Integer]: of two element types, so one is a converted copy
+#: (Hash[untyped, untyped], Hash[String, Integer]) -> bool
+def same(a, b) = a.equal?(b)
+h = { "a" => 1 }
+p same(h, h)
 -- block_param_without_block_signature.rb --
 # error: main.rb:4: a &block parameter needs a block in the signature
 class Bag
@@ -1520,17 +1527,6 @@ class P
   def initialize = @name = "x"
 end
 puts P.new.name
--- module_self_as_integer.rb --
-# error: Self where Integer is expected
-module Holder
-  def tag(hash) = hash.merge(model: self)
-end
-
-class Held
-  include Holder
-end
-
-p Held.new.tag({ a: 1 }).keys
 -- nil_slot_overrides_wrap_it.rb --
 # error: main.rb:4: Nest#walk answers nothing itself, and what its overrides return depends on calling it; annotate its return type (`# @rbs return: T`, or `untyped`)
 # each override wraps what another returns, so no one type holds it (decision 625); the call answered nil
