@@ -266,15 +266,13 @@ class Array < Object
   def __index_any(i)
     return self[i] if i.is_a?(Integer)
 
-    r = __index_range(i)
-    r ? __idx_range(r) : self[__index_int(i)]
+    __index_range?(i) ? __idx_range(__index_range(i)) : self[__index_int(i)]
   end
 
   #: (untyped) -> untyped
   def __slice_any!(i)
     __check_frozen
-    r = __index_range(i)
-    r ? __slice_bang_range(r) : slice!(__index_int(i))
+    __index_range?(i) ? __slice_bang_range(__index_range(i)) : slice!(__index_int(i))
   end
 
   #: (Integer, Integer) -> Array[E]?

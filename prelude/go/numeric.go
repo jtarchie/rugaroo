@@ -167,24 +167,9 @@ type rbSummer struct {
 	f, c     float64
 }
 
-// rbSumNil is the sum so far of `xs.sum(nil)`: nil, which has no `+` for a first value.
-type rbSumNil struct{}
-
-// start is sum's init, or nil.
-func (s *rbSummer) start(x any) {
-	if rbUnbox(x) == nil {
-		s.exact = rbSumNil{}
-		return
-	}
-	s.add(x)
-}
-
 func (s *rbSummer) add(x any) {
 	x = rbUnbox(x)
 	if !s.floating {
-		if _, none := s.exact.(rbSumNil); none {
-			panic(rbNoMethod("+", nil, false))
-		}
 		if _, isFloat := x.(Float); !isFloat {
 			if s.exact == nil {
 				s.exact = Integer(0)
@@ -228,11 +213,8 @@ func (s *rbSummer) result() any {
 	if s.floating {
 		return Float(s.f + s.c)
 	}
-	switch s.exact.(type) {
-	case nil:
+	if s.exact == nil {
 		return Integer(0)
-	case rbSumNil:
-		return nil
 	}
 	return s.exact
 }

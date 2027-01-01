@@ -372,8 +372,14 @@ module Enumerable
 
   #: [N] (N) -> N
   def __sum_1(start) = %x{
+    if rbUnbox(any(start)) == nil { // nil has no `+`, so only an empty list has a sum
+      for range self.Each() {
+        panic(rbNoMethod("+", nil, false))
+      }
+      return start
+    }
     s := rbSummer{}
-    s.start(any(start))
+    s.add(any(start))
     for x := range self.Each() {
       s.add(any(x))
     }
@@ -409,8 +415,15 @@ module Enumerable
 
   #: [N] (N) { (E) -> N } -> N
   def __sum_1_block(start) = %x{
+    if rbUnbox(any(start)) == nil {
+      for x := range self.Each() {
+        blk(x)
+        panic(rbNoMethod("+", nil, false))
+      }
+      return start
+    }
     s := rbSummer{}
-    s.start(any(start))
+    s.add(any(start))
     for x := range self.Each() {
       s.add(any(blk(x)))
     }
@@ -1130,26 +1143,35 @@ module Enumerable
     all = to_a
     out = [] #: Array[E?]
     idx.each do |i|
-      r = __index_range(i)
-      unless r
+      unless __index_range?(i)
         out << all[__index_int(i)]
         next
       end
-      span = r.__span(all.size)
-      raise RangeError, "#{i.inspect} out of range" unless span
-
-      span[1].times { |k| out << all[span[0] + k] }
+      span = __index_range(i).__span(all.size)
+      if span
+        span[1].times { |k| out << all[span[0] + k] }
+      else
+        __index_out(i)
+      end
     end
     out
   end
 
-  #: (untyped) -> Range[Integer]?
-  def __index_range(i) = %x{
-    if r, ok := rbIndexRangeOf(i); ok {
-      return Ref(r)
-    }
-    return nil
+  #: (untyped) -> bool
+  def __index_range?(i) = %x{
+    _, ok := rbIndexRangeOf(i)
+    return Boolean(ok)
   }
+
+  #: (untyped) -> Range[Integer]
+  def __index_range(i) = %x{
+    r, _ := rbIndexRangeOf(i)
+    return r
+  }
+
+  # An interpolated message would ask every Enumerable for its to_s.
+  #: (untyped) -> bot
+  def __index_out(i) = %x{ panic(NewRangeError(Ref(rbInspect(i) + " out of range"))) }
 
   #: (untyped) -> Integer
   def __index_int(i) = %x{ return rbAs[Integer](i, rbCount) }
