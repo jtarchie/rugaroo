@@ -48,6 +48,7 @@ type fctx struct {
 	asGiven          bool                          // enumAsGiven's own call
 	retHint          Type                          // the expected type of retHintNode's result, for type params its arguments leave open
 	retHintNode      parser.Node
+	anyValue         parser.Node // a call whose value an untyped slot takes, whatever its class (indexAny)
 	c                *Compiler
 	f                *File
 	owner            *Class

@@ -1145,6 +1145,11 @@ func (f *fctx) genCallValue(n *parser.CallNode, expected Type) expr {
 		f.retHint, f.retHintNode = expected, n
 		defer func() { f.retHint, f.retHintNode = saved, savedNode }()
 	}
+	if expected != nil && isAny(expected) {
+		saved := f.anyValue
+		f.anyValue = n
+		defer func() { f.anyValue = saved }()
+	}
 	args := callArgs(n)
 	if !n.IsATTRIBUTE_WRITE() || len(args) == 0 {
 		return f.genCall(n, expected)

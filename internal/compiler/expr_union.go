@@ -193,6 +193,10 @@ func (f *fctx) pinArgs(args []parser.Node, upto int) []parser.Node {
 			continue
 		}
 		e := f.genExpr(args[j], nil)
+		if isNil(e.typ) && !e.noreturn { // the call has run: generated again in the arm, it would run twice
+			out[j] = &exprNode{Node: args[j], e: f.voidAsNil(e)}
+			continue
+		}
 		if isVoid(e.typ) {
 			continue // a void call has no value to pin; dispatch reports it
 		}
@@ -252,7 +256,7 @@ func (f *fctx) unionSwitch(n parser.Node, subj ast.Expr, u TUnion, arm func(m Ty
 		res = TVoid{}
 	}
 	tmp := ""
-	if !isVoid(res) || isNil(res) {
+	if !isVoid(res) && !isNil(res) { // arms that all answer nil only run: nil has no Go value for a temp to hold
 		tmp = f.newTmp()
 		goT := f.c.goType(res)
 		if strings.TrimLeft(goT, "*") == "" { // arms answering nil or void (`pipe&.puts` on an IO or a channel): no Go type of their own
@@ -285,7 +289,10 @@ func (f *fctx) unionSwitch(n parser.Node, subj ast.Expr, u TUnion, arm func(m Ty
 	f.unionDefault(sw, u, nilRaises)
 	f.switches--
 	f.closeBlock()
-	if tmp == "" {
+	switch {
+	case isNil(res):
+		return expr{x: leaf("nil"), typ: TNil{}, done: true}
+	case tmp == "":
 		return expr{typ: TVoid{}, done: true}
 	}
 	return expr{x: goExpr(tmp), typ: res}

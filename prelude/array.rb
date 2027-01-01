@@ -260,6 +260,23 @@ class Array < Object
     __idx_2(s[0], s[1])
   end
 
+  # `xs[i]` and `xs.slice!(i)` of an i only the run knows the class of, where the answer may be untyped: an element, or
+  # an Array of them for a Range (decision 642).
+  #: (untyped) -> untyped
+  def __index_any(i)
+    return self[i] if i.is_a?(Integer)
+
+    r = __index_range(i)
+    r ? __idx_range(r) : self[__index_int(i)]
+  end
+
+  #: (untyped) -> untyped
+  def __slice_any!(i)
+    __check_frozen
+    r = __index_range(i)
+    r ? __slice_bang_range(r) : slice!(__index_int(i))
+  end
+
   #: (Integer, Integer) -> Array[E]?
   def __idx_2(start, count) = %x{
     n := Integer(len(self.s))

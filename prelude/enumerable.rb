@@ -373,7 +373,7 @@ module Enumerable
   #: [N] (N) -> N
   def __sum_1(start) = %x{
     s := rbSummer{}
-    s.add(any(start))
+    s.start(any(start))
     for x := range self.Each() {
       s.add(any(x))
     }
@@ -410,7 +410,7 @@ module Enumerable
   #: [N] (N) { (E) -> N } -> N
   def __sum_1_block(start) = %x{
     s := rbSummer{}
-    s.add(any(start))
+    s.start(any(start))
     for x := range self.Each() {
       s.add(any(blk(x)))
     }
@@ -1123,6 +1123,36 @@ module Enumerable
     all = to_a
     idx.map { |i| all[i] }
   end
+
+  # values_at given a Range, or a value that may be one: its indexes past the end are nils.
+  #: (*untyped) -> Array[E?]
+  def __values_at_any(*idx)
+    all = to_a
+    out = [] #: Array[E?]
+    idx.each do |i|
+      r = __index_range(i)
+      unless r
+        out << all[__index_int(i)]
+        next
+      end
+      span = r.__span(all.size)
+      raise RangeError, "#{i.inspect} out of range" unless span
+
+      span[1].times { |k| out << all[span[0] + k] }
+    end
+    out
+  end
+
+  #: (untyped) -> Range[Integer]?
+  def __index_range(i) = %x{
+    if r, ok := rbIndexRangeOf(i); ok {
+      return Ref(r)
+    }
+    return nil
+  }
+
+  #: (untyped) -> Integer
+  def __index_int(i) = %x{ return rbAs[Integer](i, rbCount) }
 
   #: () { (E) -> bool } -> bool
   def one?
