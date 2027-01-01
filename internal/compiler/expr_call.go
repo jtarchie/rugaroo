@@ -958,10 +958,31 @@ func (f *fctx) classCall(n parser.Node, t TClass, recv expr, name string, args [
 	return f.numericMix(n, recv, e, args, block)
 }
 
+// subclassBeforeMissing is a call of a name cls leaves to its method_missing but a subclass defines (builder's XmlBase#tag!
+// calls XmlMarkup's _start_tag): the object's class decides when it runs, method_missing still answering for those without it
+// (decision 664). private: a call on self, which reaches a private one.
+func (f *fctx) subclassBeforeMissing(n parser.Node, cls *Class, recv expr, name string, private bool, args []parser.Node, block parser.Node) (expr, bool) {
+	if !cls.isStruct() || !cls.descendantDefines(name, private) {
+		return expr{}, false
+	}
+	anyRecv := withNode(f.coerce(n, recv, TAny{}), TAny{})
+	if block != nil {
+		return f.universalBlockCall(n, anyRecv, name, args, block), true
+	}
+	saved := f.implicitCall
+	f.implicitCall = private
+	e := f.genDynCall(n, anyRecv, name, args)
+	f.implicitCall = saved
+	return e, true
+}
+
 // undefinedCall is a call of a name the receiver's class does not define: method_missing, a delegator's object, a class
 // object's or a subclass's method found at run time, else the compile error.
 func (f *fctx) undefinedCall(n parser.Node, t TClass, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	if mm := t.C.lookup("method_missing"); mm != nil {
+		if e, ok := f.subclassBeforeMissing(n, t.C, recv, name, n != nil && srcIs(recv.x, f.selfCode), args, block); ok {
+			return e
+		}
 		if srcIs(recv.x, f.selfCode) {
 			f.missingCalls++
 		}
@@ -980,6 +1001,15 @@ func (f *fctx) undefinedCall(n parser.Node, t TClass, recv expr, name string, ar
 		// with a block too (rubocop-ast's `child.visit_all_descendants(&block)` on a child narrowed to ::AST::Node,
 		// whose RuboCop subclass includes the method's module; decision 444), or some module's own (Roda's `plugin.configure(self, *args, &block)`)
 		return f.universalBlockCall(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), name, args, block)
+	}
+	if t.C.isStruct() && t.C.File != nil && f.c.gemFile(t.C.File) && t.C.descendantDefines("method_missing", false) {
+		// a gem's base class whose subclass answers by method_missing (bindata's `Rec.read(s).len`, a Base by its type and a
+		// Struct at run time): found at run time, or MRI's NoMethodError (decision 664)
+		anyRecv := withNode(f.coerce(n, recv, TAny{}), TAny{})
+		if block != nil {
+			return f.universalBlockCall(n, anyRecv, name, args, block)
+		}
+		return f.genDynCall(n, anyRecv, name, args)
 	}
 	if f.strAppendRefused(n, t, name) {
 		return recv
@@ -1209,6 +1239,9 @@ func (f *fctx) selfCall(n parser.Node, recv expr, name string, args []parser.Nod
 		return f.genDynCall(n, recv, name, args)
 	}
 	if mm := f.owner.lookup("method_missing"); mm != nil {
+		if e, ok := f.subclassBeforeMissing(n, f.owner, recv, name, true, args, block); ok {
+			return e
+		}
 		f.missingCalls++
 		return f.callMissing(n, mm, recv, name, args, block)
 	}
@@ -1363,9 +1396,9 @@ func (f *fctx) classObjCall(n parser.Node, recv expr, name string, args []parser
 		f.discardStmt(nodeOf(recv))
 		return f.plainObjectNew(n, meta.metaOf, len(args)), true
 	}
-	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && meta.metaOf.hashBase && len(meta.metaOf.Subclasses) == 0 && len(args) == 0 {
+	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && meta.metaOf.hashBase && len(meta.metaOf.Subclasses) == 0 {
 		f.discardStmt(nodeOf(recv))
-		return f.genNew(n, meta.metaOf, nil, nil, nil, block), true
+		return f.genNew(n, meta.metaOf, args, nil, nil, block), true
 	}
 	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && meta.metaOf.family && len(meta.metaOf.Subclasses) > 0 {
 		return f.familyNew(n, recv, meta.metaOf, args, block), true
@@ -1381,14 +1414,20 @@ func (f *fctx) classObjCall(n parser.Node, recv expr, name string, args []parser
 // familyNew is `new` on a class object of a container family, as in a class method the family's classes inherit (#293): the
 // constructor of the class it is at run time, one arm per class. A container's own `new` would build a plain one.
 func (f *fctx) familyNew(n parser.Node, recv expr, cls *Class, args []parser.Node, block parser.Node) expr {
-	self, out := f.newTmp(), f.newTmp()
+	self := f.newTmp()
 	f.define(goExpr(self), goCall("any", "", xOf(recv)))
 	args = f.pinArgs(args, len(args))
+	return f.classArms(n, self, cls, func(k *Class) expr { return f.genNew(n, k, args, nil, nil, block) })
+}
+
+// classArms is the object made makes for the class self, a Go variable holding cls or one under it, is at run time: one arm per class.
+func (f *fctx) classArms(n parser.Node, self string, cls *Class, made func(*Class) expr) expr {
+	out := f.newTmp()
 	typ := TClass{C: cls}
 	f.varDecl(out, f.c.goType(typ), nil)
 	var arms func(k *Class)
 	build := func(k *Class) {
-		f.assignTo(goExpr(out), f.coerce(n, f.genNew(n, k, args, nil, nil, block), typ))
+		f.assignTo(goExpr(out), f.coerce(n, made(k), typ))
 	}
 	open := 0
 	arms = func(k *Class) {
@@ -1418,13 +1457,20 @@ func (f *fctx) familyNew(n parser.Node, recv expr, cls *Class, args []parser.Nod
 // specs, decision 416); its ivars must read nil (or false, as falsy) unset: an Integer's would read 0.
 func (f *fctx) genAllocate(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
 	meta := f.metaOfType(recv.typ)
-	if name != "allocate" || meta == nil || len(args) != 0 || block != nil || !meta.metaOf.isStruct() ||
-		len(meta.metaOf.Subclasses) != 0 || meta.metaOf.lookup("allocate") != nil {
+	if name != "allocate" || meta == nil || len(args) != 0 || block != nil || !meta.metaOf.isStruct() || meta.metaOf.lookup("allocate") != nil {
 		return expr{}, false
 	}
-	f.checkAllocates(n, meta.metaOf)
+	made := func(k *Class) expr {
+		f.checkAllocates(n, k)
+		return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(k.Name), Elts: []ast.Expr{}}}}, typ: TClass{C: k}}
+	}
+	if len(meta.metaOf.Subclasses) > 0 && !recv.classObj { // `allocate` in a class method its subclasses inherit (tzinfo's Timestamp.new!; decision 664)
+		self := f.newTmp()
+		f.define(goExpr(self), goCall("any", "", xOf(recv)))
+		return f.classArms(n, self, meta.metaOf, made), true
+	}
 	f.discardStmt(nodeOf(recv))
-	return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(meta.metaOf.Name), Elts: []ast.Expr{}}}}, typ: TClass{C: meta.metaOf}}, true
+	return made(meta.metaOf), true
 }
 
 // checkAllocates refuses a class with an ivar that would not read nil (or false, as falsy) before initialize.

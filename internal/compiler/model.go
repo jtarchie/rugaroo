@@ -54,6 +54,7 @@ type Class struct {
 	undefs            map[string]bool   // `undef x`: calls through this class find nothing, even inherited
 	cvars             map[string]*Const // @@x first assigned in this body, emitted as package variables
 	extends           []Include         // `extend M`: included into the class object
+	hookAliases       []pendingAlias    // a module's `base.send(:alias_method, :a, :b)` in `included`: each includer's (decision 663)
 	mixesIn           []Include         // Sorbet's `mixes_in_class_methods(M)` in a module: its includers extend M (decision 241)
 	includers         []*Class          // a module's: the classes and modules that include it (linkInclude)
 	instanceParam     bool              // a module only classes extend: `instance` is its last type parameter, the class at each call (decision 404)

@@ -133,6 +133,9 @@ func (f *fctx) callEntry(n parser.Node, e *entry, recv expr, args []parser.Node,
 	if e.M.Name == "compare_by_identity" && e.M.File != nil && e.M.File.isPrelude() && !f.f.isPrelude() {
 		f.checkIdentityKeys(n, recv)
 	}
+	if block == nil && heldByClass(n, recv.typ, e.M.Name) {
+		return f.genDynCall(n, recv, e.M.Name, args)
+	}
 	if sub := heldMaker(recv.typ, e.M.Name); sub != nil {
 		base := sub.embedder().Super
 		switch init := sub.lookup("initialize"); {
@@ -276,6 +279,17 @@ func heldMaker(recv Type, name string) *Class {
 		return nil
 	}
 	return k
+}
+
+// heldByClass reports `k.at(0)` on a variable holding Time, or another core class heldMakers names, in a program that
+// subclasses it: k may be the subclass, so the class decides when it runs (tzinfo's new_time(klass = Time); decision 664).
+func heldByClass(n parser.Node, recv Type, name string) bool {
+	rc, ok := stripOpt(recv).(TClass)
+	call, isCall := n.(*parser.CallNode)
+	if !ok || !isCall || rc.C.metaOf == nil || rc.C.metaOf.hashBase || !heldMakers[rc.C.metaOf.RubyName][name] || call.Receiver == nil || isConstNode(call.Receiver) {
+		return false
+	}
+	return slices.ContainsFunc(rc.C.metaOf.Subclasses, func(k *Class) bool { return k.hashBase && k.metaOf == nil })
 }
 
 // heldMade is a new object of k holding the core value made for it; as in MRI, k's initialize does not run.
@@ -873,6 +887,9 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 		out.x, out.assert = assertX(out.x, f.c.goType(recv.typ)), true
 	} else if f.c.selfVarReturns(e, recv.typ) {
 		out.x, out.assert = assertX(goCall("any", "", out.x), "Self"), true
+	} else if o, ok := e.M.Ret.(TOpt); ok && typeEq(o.Elem, TVar{Name: "Self"}) && isSelfVar(recv.typ) && e.Owner != nil && !e.M.Owner.universal && isInterfaceCall(out.x) {
+		// `-> self?` too (concurrent-ruby's Future#set calling execute): the interface method answers its class's interface, nil in it (decision 664)
+		out.x = goCall("OptOf", "[Self]", goCall("any", "", out.x), strLit("Self"))
 	}
 	if armT != nil {
 		return f.narrowToArm(n, flatOpt(out), subst(armT, env))
@@ -1026,6 +1043,10 @@ func (f *fctx) callX(e *entry, recv expr, args []ast.Expr, env map[string]Type) 
 			return methodCall(leaf(t), m.GoName, append([]ast.Expr{nodeOf(recv)}, args...)...)
 		}
 		return methodCall(nodeOf(recv), m.GoName, args...)
+	}
+	if tv, ok := recv.typ.(TVar); ok && tv.Name == "Self" && f.c.plainSelf(m) && f.m != nil && !f.c.plainSelf(f.m) && isIdent(selfRecv.x, "self") && strings.HasPrefix(m.Owner.objType(), "*") && f.owner != nil && !f.owner.IsModule && f.owner.isSubclassOf(m.Owner) {
+		// a class nothing subclasses takes its pointer, and self here is a type parameter: a body that answers self (decision 664)
+		selfRecv.x = &ast.TypeAssertExpr{X: goCall("any", "", nodeOf(selfRecv)), Type: goExpr(m.Owner.objType())}
 	}
 	return staticCall(m, f.typeArgs(m, recv.typ, env), nodeOf(selfRecv), args)
 }
@@ -1268,6 +1289,16 @@ func (c *Compiler) selfReturnAsserts(e *entry, recvT Type) bool {
 	return ok && rc.C.isStruct() && e.Entry != rc.C && !rc.C.leaf() // a leaf's generic call is instantiated with *C: it returns *C (decision 359)
 }
 
+// isInterfaceCall reports x as `CI.Name(self, ...)`, a call written as an interface's method expression.
+func isInterfaceCall(x ast.Expr) bool {
+	call, ok := ast.Unparen(x).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	_, ok = call.Fun.(*ast.SelectorExpr)
+	return ok
+}
+
 // selfVarReturns reports whether a `-> self` call on self in a generic method body (MacOSVersion#strip_patch calling
 // Version#major_minor) needs asserting back to Self: the Go interface method returns its class's interface.
 func (c *Compiler) selfVarReturns(e *entry, recvT Type) bool {
@@ -1288,6 +1319,8 @@ func (f *fctx) genInMethodRequire(n *parser.CallNode) expr {
 		return f.genRuntimeRequire(n) // of a file boot loaded (loadComputedRequires)
 	case f.c.gemFile(f.f) && len(f.c.bootLoaded) > 0 && f.c.nestedTarget(f.f, n) != "":
 		return f.genRuntimeRequire(n) // a file boot never loaded (the other arm of Roda's `if Rack.release >= '3'`): MRI's LoadError where it runs
+	case f.c.missingLib(f.f, n):
+		return f.genRuntimeRequire(n) // an optional gem that is not installed (tzinfo's `require 'tzinfo/data'`): MRI's LoadError where it runs (decision 664)
 	case n.Name == "require_relative" && !f.f.isPrelude():
 		f.errorf(n, "require_relative must be a top-level statement: rugaroo loads files at compile time")
 	case n.Name == "require" && f.c.findRequire(f.f, n) != "":

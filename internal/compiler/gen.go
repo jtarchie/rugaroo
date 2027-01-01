@@ -878,7 +878,7 @@ func (f *fctx) genStmts(n parser.Node, t tail) {
 			return
 		default:
 			f.genStmt(s, tail{})
-			if f.endsUnreachable() { // `require 'rouge'` when rouge is not compiled in: LoadError, so `AVAILABLE = true` after it never runs
+			if f.endsUnreachable() || f.raisesLoadError(s) { // `require 'rouge'` when rouge is not compiled in: LoadError, so `AVAILABLE = true` after it never runs
 				return
 			}
 			f.applyNarrow(f.guardNarrowing(s))
@@ -986,6 +986,23 @@ func (f *fctx) discoverNested(s parser.Node) {
 // this level: a statement after it is dead, and go vet rejects it.
 func (f *fctx) endsUnreachable() bool {
 	return f.buf.hasSuffix("\npanic(\"rugaroo: unreachable\")\n")
+}
+
+// raisesLoadError reports a require of a library that is not installed, or an if whose both arms come to one (racc's
+// `if jruby then require 'jruby' ... else require 'racc/cparse' end`): what follows is dead (decision 664).
+func (f *fctx) raisesLoadError(n parser.Node) bool {
+	switch n := n.(type) {
+	case *parser.CallNode:
+		return n.Receiver == nil && f.c.missingLib(f.f, n)
+	case *parser.IfNode:
+		els, ok := n.Subsequent.(*parser.ElseNode)
+		return ok && f.anyRaisesLoadError(n.Statements) && f.anyRaisesLoadError(els.Statements)
+	}
+	return false
+}
+
+func (f *fctx) anyRaisesLoadError(st *parser.StatementsNode) bool {
+	return st != nil && slices.ContainsFunc(st.Body, f.raisesLoadError)
 }
 
 // emptyTail handles an empty body in value position: its value is nil.
@@ -1449,6 +1466,10 @@ func (f *fctx) returnUnwind(m *Method, namedRet bool) {
 // that optionalGiven settled: it emits nothing more, not even a //line a closing brace would follow (the whitespace linter's
 // trailing newline).
 func (f *fctx) noopStmt(n parser.Node, t tail) bool {
+	if c, ok := n.(*parser.CallNode); ok && f.memoOfMissing(c) {
+		f.emptyTail(n, t)
+		return true
+	}
 	if f.optionalGiven(n) {
 		return true
 	}

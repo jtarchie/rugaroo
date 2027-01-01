@@ -222,6 +222,10 @@ module Errno
     Errno = ::Errno::EACCES.new.errno.to_i #: Integer
   end
 
+  class ENAMETOOLONG < SystemCallError
+    Errno = ::Errno::ENAMETOOLONG.new.errno.to_i #: Integer
+  end
+
   class ENOTEMPTY < SystemCallError
     Errno = ::Errno::ENOTEMPTY.new.errno.to_i #: Integer
   end
@@ -596,7 +600,7 @@ class LoadError < ScriptError
 
   #: (String) -> self
   def __load_path(path)
-    @__path = path
+    @path = path
     self
   end
 end

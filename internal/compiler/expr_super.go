@@ -151,6 +151,9 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 	codes, restIdx := f.genArgs(n, e.M, env, sargs, nil)
 	if e.M.Block != nil {
 		blk := f.superBlock(n, e.M, env)
+		if e.M.Iterator {
+			return f.superLoop(e, codes, blk)
+		}
 		if restIdx >= 0 {
 			codes = slices.Insert(codes, restIdx, blk)
 		} else {
@@ -158,6 +161,31 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		}
 	}
 	return f.slotSuper(n, e.M, withNode(f.superModuleCall(e, codes), subst(e.M.Ret, env)))
+}
+
+// superLoop is super to a parent that is a Go iterator: a loop over it calls blk, as the parent's yield would.
+func (f *fctx) superLoop(e *entry, codes []ast.Expr, blk ast.Expr) expr {
+	fn := f.newTmp()
+	f.define(goExpr(fn), blk)
+	loop := &ast.RangeStmt{Tok: token.DEFINE, X: f.superModuleCall(e, codes)}
+	vars := make([]ast.Expr, len(e.M.Block.Params))
+	for i := range vars {
+		vars[i] = ast.NewIdent(f.newTmp())
+	}
+	if len(vars) > 0 {
+		loop.Key = vars[0]
+	}
+	if len(vars) > 1 {
+		loop.Value = vars[1]
+	}
+	if len(vars) == 0 {
+		loop.Tok = token.ILLEGAL
+	}
+	loop.Body = &ast.BlockStmt{}
+	f.emitStmt(loop)
+	f.emitStmtIn("\t", &ast.ExprStmt{X: callOf(goExpr(fn), vars...)})
+	f.closeBlock()
+	return expr{x: nil, typ: TVoid{}, stmt: true, done: true}
 }
 
 // sysSuperArgs is what an Errno subclass's own initialize passes to super: MRI's text goes first there (decision 370).
@@ -488,12 +516,15 @@ func (f *fctx) superContainerInit(n parser.Node, args []parser.Node) (expr, bool
 	if !ok { // a family's self is a type variable, its container untyped
 		st = TClass{C: f.owner}
 	}
-	if base := f.owner.embedder().Super; base.RubyName != "Set" && base.RubyName != "Hash" || len(args) == 0 && block == nil {
+	if base := f.owner.embedder().Super; base.RubyName != "Set" && base.RubyName != "Hash" && (base.RubyName != "Array" || len(args) != 2) || len(args) == 0 && block == nil {
 		return expr{}, false
 	}
 	inner, ok := containerInst(st)
 	if !ok {
 		return expr{}, false
+	}
+	if inner.C.RubyName != "Set" && len(args) > 0 && !superOwnBlock(n) {
+		block = nil // `super(default)` passes initialize's block on, and Ruby takes no Hash.new(default) with one
 	}
 	f.fillContainer(n, f.owner, goExpr(f.selfCode), inner, args, block)
 	return expr{typ: TVoid{}, done: true}, true
@@ -564,6 +595,17 @@ func (f *fctx) superNew(n parser.Node, args []parser.Node) expr {
 	f.exprStmt(goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: super into Class#new for a generic subclass"))))))
 	f.closeBlock()
 	return expr{x: goExpr(out), typ: ret}
+}
+
+// superOwnBlock reports a super written with a block.
+func superOwnBlock(n parser.Node) bool {
+	switch s := n.(type) {
+	case *parser.SuperNode:
+		return s.Block != nil
+	case *parser.ForwardingSuperNode:
+		return s.Block != nil
+	}
+	return false
 }
 
 // superNewBlock is the block super passes on to initialize: its own, else the method's.

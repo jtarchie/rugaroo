@@ -156,6 +156,8 @@ func rbErrnoOf(e any) *Integer {
 		n = syscall.EISDIR
 	case *Errno_ENOTDIR:
 		n = syscall.ENOTDIR
+	case *Errno_ENAMETOOLONG:
+		n = syscall.ENAMETOOLONG
 	case *Errno_ENOTEMPTY:
 		n = syscall.ENOTEMPTY
 	case *Errno_EBUSY:
@@ -344,6 +346,8 @@ func rbErrnoNew(n syscall.Errno, m *String) SystemCallErrorI {
 		return NewErrno_EISDIR(m)
 	case syscall.ENOTDIR:
 		return NewErrno_ENOTDIR(m)
+	case syscall.ENAMETOOLONG:
+		return NewErrno_ENAMETOOLONG(m)
 	case syscall.ENOTEMPTY:
 		return NewErrno_ENOTEMPTY(m)
 	case syscall.EBUSY:

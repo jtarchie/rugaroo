@@ -215,6 +215,7 @@ type dynState struct {
 	dynByUser     map[string]bool // those of them the program's own files call, not a gem's or the prelude's
 	blocklessTwin map[string]bool // gem method names with a synthesized `__name_enum` (decision 418)
 	usesLineNo    bool            // the program reads $. (decision 425)
+	dynArities    map[string]bool // names an untyped `x.method(:name).arity` asks for (emitDynArities, decision 664)
 	aliasKeys     map[string]bool // names a dynamic method(:name) keys by def, for aliases (emitAliasKeys, decision 418)
 	dynSeen       map[string]bool
 	sends         map[string]sendSpec // rbSend_ dispatchers calls named (dispatch.go)
@@ -362,6 +363,7 @@ type bootFacts struct {
 	evalSources      map[boot.Loc][]boot.EvalInfo          // the class_evals boot ran at each site, for a source computed there
 	blockEvalSites   map[*parser.CallNode]bool             // `klass.class_eval do ... end` boot ran: its block is that module's body (decision 204)
 	bootDelegators   map[boot.Loc][]string                 // def_delegators' names boot saw, by call site (decision 204)
+	bootAutoloads    []boot.AutoloadInfo                   // each autoload boot saw registered, and the file it loaded (bootedAutoload)
 	bootLoadPath     []string                              // $LOAD_PATH as boot left it, nil without a boot (decision 301)
 	booted           bool                                  // a boot snapshot ran: a gem autoload it did not resolve is never reached (decision 175)
 	bootLoaded       map[string]bool                       // real paths of the files boot loaded
@@ -1419,6 +1421,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		c.bootConstClasses = opts.boot.ConstClasses
 		c.bootDelegators = parseDelegators(opts.boot.Delegators)
 		c.bootLoadPath = opts.boot.LoadPath
+		c.bootAutoloads = opts.boot.Autoloads
 		c.bootStructs = opts.boot.Structs
 		if !opts.mainLast {
 			c.gemEvals = opts.boot.Evals
@@ -1454,6 +1457,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.collectDefineMethods(ctx, dms)
 	c.collectSingletonSlots(ctx, opts.boot)
+	c.noteReboundLambdas()
 	c.warnUnset(opts.unstable)
 	if opts.boot != nil {
 		c.collectBootAliases(opts.boot.Aliases, c.collectBootAttrs(ctx, opts.boot.Attrs))

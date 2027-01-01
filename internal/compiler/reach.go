@@ -112,6 +112,11 @@ var gemBackends = map[string]bool{"prelude/prism.rb": true}
 func (c *Compiler) pruneGemMethods() {
 	r := &reach{c: c, names: map[string]bool{}, consts: map[string]bool{}, aliases: map[string][]string{}, goNames: map[string][]string{},
 		named: map[*Class]bool{}, byName: map[string]bool{}, pending: map[string][]pendingConst{}, typed: map[string][]*Class{}}
+	for _, mod := range c.classList { // dropped from the hook's body (includedExtends), which would have said so
+		for _, a := range mod.hookAliases {
+			r.alias(a.newName, a.oldName)
+		}
+	}
 	debug := c.env.PruneDebug
 	if debug {
 		r.why = map[string]string{}

@@ -144,7 +144,7 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		c.declTight(c.funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk "+c.blockGoType(e.M.Block, env)+")", c.blkCall(cls, e, args, spread))))), false)
 	}
 	for _, e := range c.publicEntries(cls) {
-		for _, s := range e.M.shadowed {
+		for _, s := range shadowedIn(cls, e.M) {
 			ps, ret := c.sig(s.e.M, c.slotEnv(s))
 			c.funcTight(c.funcHead("(self "+recv+")", s.e.M.GoName, "", ps, ret), c.adapterBody(cls, e, s))
 		}
@@ -166,17 +166,44 @@ func (c *Compiler) emitForwarders(cls *Class) {
 	c.emitCmpAny(cls, recv)
 }
 
+// shadowedIn is the slots m answers in cls, one per Go name. A module's method collects those of every class that
+// includes it (tzinfo's WithOffset#strftime over Time's and over Timestamp's), so where two share a name, cls's own
+// ancestor's is kept.
+func shadowedIn(cls *Class, m *Method) []slot {
+	if len(m.shadowed) < 2 {
+		return m.shadowed
+	}
+	at := map[string]int{}
+	var out []slot
+	anc := cls.ancestors()
+	for _, s := range m.shadowed {
+		i, seen := at[s.e.M.GoName]
+		switch {
+		case !seen:
+			at[s.e.M.GoName] = len(out)
+			out = append(out, s)
+		case slices.Contains(anc, s.e.Owner) && !slices.Contains(anc, out[i].e.Owner):
+			out[i] = s
+		}
+	}
+	return out
+}
+
 // emitProtoOpt is `ToS() String` (or Inspect) for the runtime over a to_s whose parameters are all optional: the
 // method with every default left to it (decision 444).
 func (c *Compiler) emitProtoOpt(cls *Class, e entry, recv string) bool {
 	if !e.M.protoOpt {
 		return false
 	}
+	name := strings.TrimSuffix(e.M.GoName, "_opt")
+	if slices.ContainsFunc(shadowedIn(cls, e.M), func(s slot) bool { return s.e.M.GoName == name }) {
+		return true // the adapter of the slot it overrides (a Set subclass's `inspect(*args)`) is that method
+	}
 	if slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Rest || p.Keyword || p.KwRest }) { // slop's `to_s(**opts)`: as an untyped call with no arguments
 		lit := funcLit("() any")
 		lit.Body = &ast.BlockStmt{List: textStmts("\tvar args []any\n" + c.dynWrapperBody(cls, &e))}
 		run := callOf(lit)
-		c.declTight(c.funcOf("(self "+recv+")", strings.TrimSuffix(e.M.GoName, "_opt"), "", "", "String", retX(goCall("rbAs", "[String]", run, strLit("String")))), true)
+		c.declTight(c.funcOf("(self "+recv+")", name, "", "", "String", retX(goCall("rbAs", "[String]", run, strLit("String")))), true)
 		return true
 	}
 	env := c.forwarderEnv(cls, e)
@@ -186,7 +213,7 @@ func (c *Compiler) emitProtoOpt(cls *Class, e entry, recv string) bool {
 		args = append(args, goZero(c.goType(subst(p.Type, env))))
 	}
 	call := ast.Expr(callOf(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(e, cls)), args...))
-	c.declTight(c.funcOf("(self "+recv+")", strings.TrimSuffix(e.M.GoName, "_opt"), "", "", "String", retX(goCall("rbAs", "[String]", goCall("any", "", call), strLit("String")))), true)
+	c.declTight(c.funcOf("(self "+recv+")", name, "", "", "String", retX(goCall("rbAs", "[String]", goCall("any", "", call), strLit("String")))), true)
 	return true
 }
 
@@ -210,8 +237,8 @@ func (c *Compiler) emitCmpAdapter(cls *Class, recv string) {
 }
 
 // emitCmpAny gives Comparable#== the class's own `<=>` for an object of another class, which MRI calls too: the call,
-// where its parameter takes the object, else the NoMethodError of a body that starts by asking the other for a method no
-// other class has (`n <=> other.n`). A body that looks at the other first (`return unless other.is_a?(Card)`) gets
+// where its parameter takes the object, else the NoMethodError of a body that starts by asking the other for a method it
+// does not have (`n <=> other.n`). A body that looks at the other first (`return unless other.is_a?(Card)`) gets
 // neither: such a `<=>` answers nil, so the two are not equal (decision 501).
 func (c *Compiler) emitCmpAny(cls *Class, recv string) {
 	eq, e := cls.lookup("=="), cls.lookup("<=>")
@@ -231,12 +258,21 @@ func (c *Compiler) emitCmpAny(cls *Class, recv string) {
 		body = []ast.Stmt{retX(goCall("rbEq", "[any]", r, goCall("Integer", "", intLit("0"))))}
 	default:
 		name := c.firstAsked(e.M)
-		if name == "" || slices.ContainsFunc(c.classList, func(k *Class) bool {
-			return !slices.Contains(k.ancestors(), cls) && !slices.Contains(cls.ancestors(), k) && (k.lookup(name) != nil || k.File != nil && !k.File.isPrelude() && k.lookup("method_missing") != nil && !k.lookup("method_missing").Owner.universal)
-		}) {
+		if name == "" {
 			return
 		}
-		body = []ast.Stmt{panicX(goCall("rbNoMethod", "", strLit(name), o, id("false")))}
+		var answer []ast.Expr // the other classes with that method, or a method_missing: not equal, as with no _CmpAny (decision 664)
+		for _, k := range c.classList {
+			mm := k.lookup("method_missing")
+			if !k.IsModule && !k.universal && !slices.Contains(k.ancestors(), cls) && !slices.Contains(cls.ancestors(), k) &&
+				(k.lookup(name) != nil || k.File != nil && !k.File.isPrelude() && mm != nil && !mm.Owner.universal) {
+				answer = append(answer, intLit(strconv.Itoa(c.classID(k))))
+			}
+		}
+		if len(answer) > 0 {
+			body = append(body, &ast.SwitchStmt{Tag: goCall("rbClassID", "", o), Body: &ast.BlockStmt{List: []ast.Stmt{caseOf(answer, retX(id("false"))), caseOf(nil)}}})
+		}
+		body = append(body, panicX(goCall("rbNoMethod", "", strLit(name), o, id("false"))))
 	}
 	c.decl(c.funcOf("(self "+recv+")", "_CmpAny", "", "o any", "Boolean", body...), false, "")
 }

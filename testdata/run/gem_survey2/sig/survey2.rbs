@@ -1,0 +1,16 @@
+class Mem
+  def transaction: () { () -> untyped } -> untyped
+  attr_reader guard: untyped
+end
+
+class Mon
+  module Cons
+    def empty: (?untyped c) -> Mon
+    def us: (untyped cents) -> Mon
+  end
+end
+
+class Cur
+  include Comparable
+  def <=>: (untyped other) -> untyped
+end

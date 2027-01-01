@@ -130,6 +130,16 @@ func (f *fctx) noteLoopWrite(key string, t Type) {
 	}
 }
 
+// narrowGemResult is `g = f.then { ... } #: Promises::Future`, where the gem's method was inferred to answer a superclass of
+// it: only the gem's author could say more, so the annotation is checked when it runs, as on an untyped value (decision 664).
+func (f *fctx) narrowGemResult(n parser.Node, val expr, ann Type) expr {
+	from, to := classOf(val.typ), classOf(ann)
+	if from == nil || to == nil || isOpt(val.typ) || from == to || !from.isStruct() || from.File == nil || !f.c.gemFile(from.File) || !to.isSubclassOf(from) {
+		return val
+	}
+	return withNode(f.coerce(n, withNode(f.coerce(n, val, TAny{}), TAny{}), ann), ann)
+}
+
 func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type) expr {
 	val = notKnownYet(val) // it widens nothing this round
 	val = f.gemVoidValue(val)
@@ -142,6 +152,7 @@ func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type)
 	}
 	info := f.localInfo(name)
 	annotated = f.promotedType(name, val, annotated)
+	val = f.narrowGemResult(n, val, annotated)
 	var typ Type
 	switch {
 	case annotated != nil:

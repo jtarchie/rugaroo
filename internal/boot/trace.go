@@ -19,7 +19,7 @@ type Loaded struct {
 	Features []string   // loaded files, in require start order
 	LoadPath []string   // $LOAD_PATH at exit
 	StdDirs  []string   // MRI's rubylibdir and archdir
-	Evals    []EvalInfo // each run-time string eval's source and caller (Kind "run"), compiled at its call site (decision 374)
+	Evals    []EvalInfo // each run-time string eval's source and caller (Kind "run"), compiled at its call site (decision 374), or of a class_eval (Kind "run_class", decision 664)
 }
 
 // Trace runs the whole program under MRI, as `ruby program args` would, for its load list only (decision 296).
@@ -70,14 +70,18 @@ func Trace(ctx context.Context, program string, args, rubyOpts []string) (*Loade
 			l.LoadPath = append(l.LoadPath, val)
 		case "S":
 			l.StdDirs = append(l.StdDirs, val)
-		case "E":
+		case "E", "C":
 			caller, rest, _ := strings.Cut(val, "\t")
 			file, enc, _ := strings.Cut(rest, "\t")
 			src, derr := base64.StdEncoding.DecodeString(enc)
 			if derr != nil {
 				return nil, fmt.Errorf("trace %s: an eval record: %w", program, derr)
 			}
-			l.Evals = append(l.Evals, EvalInfo{Loc: Loc{File: file}, Caller: caller, Source: string(src), Kind: "run"})
+			how := "run"
+			if kind == "C" {
+				how = "run_class"
+			}
+			l.Evals = append(l.Evals, EvalInfo{Loc: Loc{File: file}, Caller: caller, Source: string(src), Kind: how})
 		}
 	}
 	err = sc.Err() // a line over the buffer would otherwise end the list early
@@ -86,3 +90,6 @@ func Trace(ctx context.Context, program string, args, rubyOpts []string) (*Loade
 	}
 	return l, nil
 }
+
+// traced reports an eval the trace saw and boot did not: its site compares the source when it runs (decisions 374, 664).
+func (e *EvalInfo) traced() bool { return e.Kind == "run" || e.Kind == "run_class" }

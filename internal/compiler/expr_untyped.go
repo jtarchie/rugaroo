@@ -735,6 +735,19 @@ func (f *fctx) dynTwin(name string, args []parser.Node) (string, []parser.Node) 
 	return name, args
 }
 
+// gemShift is a gem's `x << 32` on an untyped x: rbShlGem (decisions 324, 664).
+func (f *fctx) gemShift(recv expr, name string, args []parser.Node) (expr, bool) {
+	if name != "<<" || len(args) != 1 || !f.lenient() {
+		return expr{}, false
+	}
+	by, ok := args[0].(*parser.IntegerNode)
+	if !ok || by.Value < 8 { // `list << 1`
+		return expr{}, false
+	}
+	f.c.noteDyn(name)
+	return expr{x: goCall("rbShlGem", "", f.coerce(by, recv, TAny{}), intLit(strconv.FormatInt(by.Value, 10)), id(rbDynFn(name))), typ: TAny{}}, true
+}
+
 // genDynCall sends a method to an untyped value: see docs/dynamic-dispatch.md.
 // Like MRI, only a call with an explicit receiver (other than self) cannot
 // reach a private method; send (implicitCall) can.
@@ -743,6 +756,9 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	// no dynamic use, no warning, and its result is not known either
 	unk := f.c.unknownNow() && isUnknown(recv.typ)
 	if e, ok := f.gemDynShortcut(n, recv, name, args); ok && !unk {
+		return e
+	}
+	if e, ok := f.gemShift(recv, name, args); ok && !unk {
 		return e
 	}
 	name, args = f.dynTwin(name, args)
@@ -1377,7 +1393,7 @@ func (f *fctx) dynBlockValue(n parser.Node, block parser.Node) (ast.Expr, bool) 
 // a dynamic block: its self is whatever instance_eval later gives it, so its own calls are dynamic on that, else the
 // class it was written in (decision 324).
 func (f *fctx) rebindableBlock(n parser.Node, b *parser.BlockNode, typedSelf bool) (ast.Expr, bool) {
-	if !f.lenient() || !typedSelf && !f.selfClassObj && !isAny(f.selfType) || f.selfCode == "" {
+	if !f.lenient() && !typedSelf || !typedSelf && !f.selfClassObj && !isAny(f.selfType) || f.selfCode == "" {
 		return nil, false
 	}
 	names := f.blockParamList(b.Parameters)
@@ -1416,10 +1432,10 @@ func blockArgLit(fn ast.Expr) ast.Expr {
 	return &ast.CompositeLit{Type: id("rbBlockArg"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: id("fn"), Value: fn}}}
 }
 
-// selflessBlock is the block of a gem's generic method when n reads it (`def self.redis: [T] () { (Conn) -> T } -> T`):
-// its Go type is the signature's, with no self for a caller to give, as reading it for its value would add (decision 651).
+// selflessBlock is the block of a gem's generic or signed method when n reads it (`def self.redis: [T] () { (Conn) -> T } -> T`):
+// its Go type is the signature's, with no self for a caller to give, as reading it for its value would add after the callers took the signature's (decisions 651, 663).
 func (f *fctx) selflessBlock(n parser.Node) *BlockSig {
-	if !f.lenient() || !f.isBlockParam(n) || !f.m.generic() || f.blockSig == nil || f.blockSig.Self != nil || f.blockSig.Rest || f.blockSig.Optional {
+	if !f.lenient() || !f.isBlockParam(n) || !f.m.generic() && (f.m.sig == nil || f.m.sig.Block == nil || f.m.Block.Untyped) || f.blockSig == nil || f.blockSig.Self != nil || f.blockSig.Rest || f.blockSig.Optional {
 		return nil
 	}
 	return f.blockSig

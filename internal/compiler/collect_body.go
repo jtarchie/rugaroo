@@ -1008,6 +1008,10 @@ func literalRBS(n parser.Node) string {
 // singletonOtherCall is any other call in a `class << self` body: a gem's call on a receiver runs where the body loads
 // (liquid's `Template.default_exception_renderer = lambda ...`, decision 331); anything else is unsupported.
 func (c *Compiler) singletonOtherCall(f *File, s *parser.CallNode, scope []*Class) {
+	if s.Receiver == nil && s.Name == "deprecate" && c.gemFile(f) && allLiteralNames(callArgs(s)[:min(1, len(callArgs(s)))]) {
+		c.warn(f, s, "Gem::Deprecate's deprecate is skipped: the method runs without its warning on stderr")
+		return
+	}
 	if s.Receiver == nil || !c.gemFile(f) {
 		c.errorf(f, s, "unsupported call in `class << self`: %s", s.Name)
 	}

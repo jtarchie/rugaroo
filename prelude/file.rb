@@ -61,6 +61,10 @@ class File < Object
     f
   end
 
+  # mode with an `encoding: "ext:int"` in it, as `"r:ext:int"`, which converts; an external encoding alone keeps the bytes.
+  #: (String, untyped) -> String
+  def self.__mode_enc(mode, enc) = enc.is_a?(String) && enc.include?(":") ? "#{mode}:#{enc}" : mode
+
   # Whether an `encoding:` or a `mode:` asks to skip the mark: "bom|utf-8", "r:BOM|UTF-8".
   #: (untyped) -> bool
   def self.__bom?(enc) = %x{
@@ -333,9 +337,9 @@ class File < Object
   def self.binwrite(path, data) = write(path, data)
 
   # a block is taken and ignored, as MRI's
-  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) ?{ (String) -> untyped } -> Array[String]
-  def self.readlines(path, a = $/, b = nil, chomp: false, mode: "r")
-    f = File.new(path, mode)
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String, ?encoding: untyped) ?{ (String) -> untyped } -> Array[String]
+  def self.readlines(path, a = $/, b = nil, chomp: false, mode: "r", encoding: nil)
+    f = File.new(path, __mode_enc(mode, encoding), encoding: encoding)
     begin
       f.readlines(a, b, chomp: chomp)
     ensure
@@ -354,9 +358,9 @@ class File < Object
 
   # foreach(path, sep = $/, limit = nil, chomp: false, mode: "r"), as File#gets reads (sep a String or nil, limit an
   # Integer; a lone Integer is the limit); a limit of 0 is MRI's ArgumentError
-  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) { (String) -> untyped } -> nil
-  def self.foreach(path, a = $/, b = nil, chomp: false, mode: "r")
-    f = File.new(path, mode)
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String, ?encoding: untyped) { (String) -> untyped } -> nil
+  def self.foreach(path, a = $/, b = nil, chomp: false, mode: "r", encoding: nil)
+    f = File.new(path, __mode_enc(mode, encoding), encoding: encoding)
     begin
       while (line = f.__gets_any(a, b, chomp))
         yield line
@@ -367,9 +371,9 @@ class File < Object
     nil
   end
 
-  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) -> Enumerator[String]
-  def self.__foreach_enum(path, a = $/, b = nil, chomp: false, mode: "r")
-    Enumerator.new { |y| foreach(path, a, b, chomp: chomp, mode: mode) { |line| y << line } }
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String, ?encoding: untyped) -> Enumerator[String]
+  def self.__foreach_enum(path, a = $/, b = nil, chomp: false, mode: "r", encoding: nil)
+    Enumerator.new { |y| foreach(path, a, b, chomp: chomp, mode: mode, encoding: encoding) { |line| y << line } }
   end
 
   #: (String) -> bool
@@ -874,6 +878,14 @@ class File < Object
   def <<(x)
     write(x)
     self
+  end
+
+  #: (?untyped, ?untyped, ?chomp: bool) -> String
+  def readline(a = $/, b = nil, chomp: false)
+    line = __gets_any(a, b, chomp, "readline")
+    raise EOFError, "end of file reached" unless line
+
+    line
   end
 
   #: () -> String?
@@ -1682,6 +1694,17 @@ class Dir < Object
   def self.each_child(path)
     children(path).each { |c| yield c }
   end
+
+  #: (String) { (String) -> void } -> nil
+  def self.foreach(path)
+    entries(path).each { |c| yield c }
+  end
+
+  #: (String) -> Enumerator[String]
+  def self.__foreach_enum(path) = entries(path).each
+
+  #: (String) -> Enumerator[String]
+  def self.__each_child_enum(path) = children(path).each
 
   # The working directory is the process's: other threads see the change too, as in MRI.
   #: [T] (String) { (String) -> T } -> T

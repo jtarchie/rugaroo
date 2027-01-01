@@ -298,4 +298,29 @@ module FileTests
       end
     end
   end
+
+  class ReadlineOptionsTest < Minitest::Test
+    def test_readline_takes_a_separator_and_a_limit
+      Tempfile.create("rugaroo_readline") do |t|
+        t.write("ab\ncd\nef")
+        t.close
+        File.open(t.path) do |f|
+          assert_equal ["a", "b\n", "c", "d", "ef"], [f.readline("a"), f.readline, f.readline(1), f.readline(chomp: true), f.readline("x")]
+          assert_raises(EOFError) { f.readline("x") }
+        end
+      end
+    end
+
+    def test_lines_with_an_encoding
+      Tempfile.create("rugaroo_lines") do |t|
+        t.write("\u{e9}\nb\n")
+        t.close
+        want = ["\u{e9}\n", "b\n"]
+        assert_equal [want, want.map(&:chomp)], [File.readlines(t.path, encoding: "UTF-8"), IO.readlines(t.path, chomp: true, encoding: "bom|utf-8")]
+        seen = []
+        File.foreach(t.path, encoding: "UTF-8") { |l| seen << l }
+        assert_equal want, seen
+      end
+    end
+  end
 end

@@ -266,7 +266,7 @@ func (c *Compiler) emitBridges(cls *Class, recv string) {
 		switch {
 		case i+1 < len(defs):
 			t := defs[i+1]
-			if c.isDirectMethod(t.M) {
+			if c.isDirectMethod(t.M) && (!cls.hashBase || t.Owner != cls.embedder().Super || shape != m) {
 				c.errorf(m.File, m.Node, "super into a primitive class method is not supported")
 			}
 			if shape != m {
@@ -274,6 +274,16 @@ func (c *Compiler) emitBridges(cls *Class, recv string) {
 				continue
 			}
 			call := argsCall(goCall(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self")), c.argNames(m))
+			if c.isDirectMethod(t.M) { // the core class's own Go method, on the value the object embeds
+				call = argsCall(methodCall(embeddedSuper(cls, ast.NewIdent("self")), t.M.GoName), c.argNames(m))
+				if len(call.Args) == len(m.Params) && len(m.Params) == len(t.M.Params) {
+					for i, p := range t.M.Params { // the override's parameter may be untyped
+						if to := c.goType(subst(p.Type, env)); isAny(m.Params[i].Type) && to != "any" {
+							call.Args[i] = goCall("rbAs", "["+to+"]", call.Args[i], strLit(p.Type.String()))
+						}
+					}
+				}
+			}
 			body = []ast.Stmt{&ast.ExprStmt{X: call}}
 			if b, ok := c.restBridge(cls, m, t, ret); ok {
 				body = b
@@ -751,7 +761,7 @@ func (c *Compiler) entrySigs(cls *Class) []*ast.Field {
 			name, ps, ret := c.seqAdapterSig(e.M, env)
 			out = append(out, c.ifaceMethod(name, ps, ret))
 		}
-		for _, s := range e.M.shadowed {
+		for _, s := range shadowedIn(cls, e.M) {
 			ps, ret := c.sig(s.e.M, c.slotEnv(s))
 			out = append(out, c.ifaceMethod(s.e.M.GoName, ps, ret))
 		}

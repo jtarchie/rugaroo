@@ -9256,4 +9256,68 @@ module ObjectTests
       assert_equal 1, a.clamp(a, b).cmp_rank
     end
   end
+
+  class AllocBase
+    def self.make(v)
+      o = allocate
+      o.send(:fill, v)
+      o
+    end
+
+    def shown = "#{self.class.name.split("::").last} #{@v}"
+
+    private
+
+    def fill(v) = @v = v
+  end
+
+  class AllocKid < AllocBase; end
+
+  class MissingBase
+    def call_all = [own, shared, private_one]
+    def method_missing(name, *) = "missing #{name}"
+    def respond_to_missing?(*) = true
+  end
+
+  class MissingKid < MissingBase
+    def own = "kid own"
+
+    private
+
+    def private_one = "kid private"
+  end
+
+  module Together
+    ONE, TWO = [1, 2].map { |x| x + 1 }
+    A, B, C = "a b".split
+    SECRET = 1
+    private_constant :SECRET
+  end
+
+  class BatchThreeTest < Minitest::Test
+    def wanted
+      require "rugaroo_no_such_library"
+      "loaded"
+    rescue LoadError => e
+      e.message
+    end
+
+    def test_allocate_by_an_inherited_class_method
+      assert_equal ["AllocBase 1", "AllocKid 2"], [AllocBase.make(1).shown, AllocKid.make(2).shown]
+    end
+
+    def test_a_subclass_method_comes_before_method_missing
+      assert_equal ["kid own", "missing shared", "kid private"], MissingKid.new.call_all
+      assert_equal ["missing own", "missing shared", "missing private_one"], MissingBase.new.call_all
+    end
+
+    def test_constants_assigned_together
+      assert_equal [2, 3, "a", "b", nil], [Together::ONE, Together::TWO, Together::A, Together::B, Together::C]
+      assert_equal %i[A B C ONE TWO], Together.constants.sort
+    end
+
+    def test_a_missing_library_rescued_in_a_method
+      assert_equal "cannot load such file -- rugaroo_no_such_library", wanted
+    end
+  end
 end

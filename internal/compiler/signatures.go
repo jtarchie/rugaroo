@@ -265,6 +265,68 @@ func (c *Compiler) resolveMethod(m *Method) {
 	c.finishBlock(m, passed)
 	c.openIfRead(m)
 	c.bindParamNames(m)
+	c.distrustSigParams(m)
+}
+
+// distrustSigParams leaves untyped a gem parameter its signature calls a Hash or an Array while the body calls a method
+// on it that the class lacks: money's `normalize_formatting_rules: (Hash[Symbol, untyped] rules)` starts with
+// `rules.pop`, as it is given the Array of a *rest (decision 663).
+func (c *Compiler) distrustSigParams(m *Method) {
+	if m.Kind != kindDef || m.Node == nil || m.Node.Body == nil || !c.gemFile(m.File) {
+		return
+	}
+	for i, p := range m.Params {
+		tc, ok := stripOpt(p.Type).(TClass)
+		if !ok || p.Rest || p.KwRest || p.Pending != "" || tc.C != c.classes["Hash"] && tc.C != c.classes["Array"] {
+			continue
+		}
+		if anyNode(m.Node.Body, func(n parser.Node) bool {
+			call, ok := n.(*parser.CallNode)
+			if !ok || tc.C.lookup(call.Name) != nil {
+				return false
+			}
+			r, ok := call.Receiver.(*parser.LocalVariableReadNode)
+			return ok && r.Name == p.Name && !slices.Contains(nilMethodsMRI, call.Name)
+		}) {
+			m.Params[i].Type = TAny{}
+		} else if c.ownCallGives(m, i, tc.C) {
+			m.Params[i].Type = TAny{}
+		}
+	}
+}
+
+// ownCallGives reports a call of m in its own class that passes, as argument i, an object of another class the gem's
+// signatures name: money's `symbol_value_from: (Hash[Symbol, untyped] rules)` is called as `symbol_value_from(rules)`,
+// whose reader is signed `attr_reader rules: FormattingRules` (decision 664).
+func (c *Compiler) ownCallGives(m *Method, i int, want *Class) bool {
+	if m.Owner == nil {
+		return false
+	}
+	for _, from := range m.Owner.MethodList {
+		if from == m || from.Node == nil || from.Node.Body == nil || from.File != m.File {
+			continue
+		}
+		if anyNode(from.Node.Body, func(n parser.Node) bool {
+			call, ok := n.(*parser.CallNode)
+			if !ok || call.Name != m.Name || call.Receiver != nil && !isSelf(call.Receiver) || len(callArgs(call)) <= i {
+				return false
+			}
+			arg, ok := callArgs(call)[i].(*parser.CallNode)
+			if !ok || arg.Receiver != nil || arg.Arguments != nil || arg.Block != nil {
+				return false
+			}
+			e := m.Owner.lookup(arg.Name)
+			if e == nil || e.M == m || e.M.Kind != kindAttrReader && e.M.sig == nil && e.M.sigText == "" {
+				return false
+			}
+			c.resolveMethod(e.M)
+			got, ok := stripOpt(e.M.Ret).(TClass)
+			return ok && !got.C.universal && !got.C.isSubclassOf(want)
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveBlock types m's block: its signature's, or for a def without one what its super passes on, which it reports.
@@ -307,17 +369,20 @@ func initializeBlockSelf(m *Method) {
 
 // superPassedBlock is the block an unannotated def that takes none passes on all the same: `super` hands the caller's
 // to the parent (`def initialize(*) = super` under `def initialize(status = 200) = yield(self)`). Nil when its parent
-// takes none, or is an iterator, which no closure reaches.
+// takes none. An iterator's is called from a loop over it (superLoop), and an alias's super reaches the name it copies.
 func (c *Compiler) superPassedBlock(m *Method) *BlockSig {
 	if m.Kind != kindDef || m.Node == nil || m.Node.Body == nil || m.Node.Parameters != nil && m.Node.Parameters.Block != nil || m.File == nil || m.File.isPrelude() || !passesBlockUp(m.Node.Body) {
 		return nil
 	}
 	e := c.sigParent(m)
+	if e == nil && m.aliasOf != "" && m.Owner != nil && m.Owner.Super != nil {
+		e = m.Owner.Super.lookup(m.aliasOf)
+	}
 	if e == nil || e.M == m || e.M.File == nil || e.M.File.isPrelude() {
 		return nil
 	}
 	c.resolveMethod(e.M)
-	if e.M.Block == nil || e.M.Iterator || e.M.generic() {
+	if e.M.Block == nil || e.M.generic() {
 		return nil
 	}
 	b := *e.M.Block
@@ -488,9 +553,12 @@ func (c *Compiler) paramSig(m *Method) (string, bool) {
 			bps[i] = "untyped"
 			m.pendingBlock = append(m.pendingBlock, pendingParam{key: yieldKey(m, i), name: "yield's argument " + strconv.Itoa(i+1)})
 		}
-		splat := splatYields(from.Node.Body)
+		splat := c.anyCountYields(from)
 		if splat { // `yield(*xs)`: the block takes the elements, `{ (*T) -> R }` (decision 363)
 			bps[0] = "*untyped"
+			if !splatYields(from.Node.Body) { // `yield x` here and `yield x, i` there: no one type
+				m.pendingBlock = nil
+			}
 		}
 		ret := "void"
 		// a gem method's tail yield is its value (`if owned? then yield else @lock.synchronize { yield } end`, decision 226;
@@ -910,7 +978,7 @@ func (c *Compiler) inheritSignature(m *Method) bool { //nolint:cyclop,gocognit /
 	}
 	c.inheritRet(m, e)
 	// decision 4 holds for the override's own body: a rescue around yield makes it a closure
-	m.Iterator = e.M.Iterator && (m.Kind != kindDef || !containsRescueClause(m.Node.Body))
+	m.Iterator = e.M.Iterator && (m.Kind != kindDef || !containsRescueClause(m.Node.Body) && !passesBlockUp(m.Node.Body))
 	if !m.inferRet { // over a core or gem method
 		c.openIfRead(m)
 	}
@@ -1090,6 +1158,10 @@ func (c *Compiler) isIterator(m *Method, bs *BlockSig) bool {
 	if m.Kind == kindPrimitive {
 		x := m.Node.Body.(*parser.StatementsNode).Body[0].(*parser.XStringNode)
 		return strings.Contains(x.Unescaped.Value, "func(yield ")
+	}
+	// a super that hands the block on needs one to hand: an iterator has only a yield (decision 663)
+	if e := c.forwardParent(m); e != nil && e.M.Block != nil && m.Kind == kindDef && passesBlockUp(m.Node.Body) {
+		return false
 	}
 	return m.Kind != kindDef || !containsRescueClause(m.Node.Body) && (!c.gemFile(m.File) || !keepsBlock(m))
 }

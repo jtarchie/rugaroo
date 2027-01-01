@@ -612,7 +612,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 		c.dynTwinsAndNumbers(f, e, recv, env)
 	}
 	if rest == nil {
-		c.dynClassOverloads(f, e, recv, req, opt)
+		c.dynClassOverloads(f, e, recv, req, opt, kwh)
 	}
 	if m.Name == "<=>" && len(m.Params) == 1 && req == 1 {
 		if t, ok := subst(m.Params[0].Type, env).(TClass); ok { // MRI's <=> answers nil for an incomparable argument
@@ -759,7 +759,7 @@ func rbDynFn(name string) string { return "rbDyn" + goMethodName(name) }
 // dynClassOverloads picks a decision-12 overload by its first argument's run-time class, as a typed call picks it by
 // the static one: `x.gsub(/re/, s)` on an untyped String is `__gsub_regexp`, not gsub's (String, String).
 // With optional params (Time.utc's), each argument count calls the twin with that many, so its defaults run (decision 416).
-func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int) {
+func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int, kwh *exprNode) {
 	m, cls := e.M, classOf(recv.typ)
 	if cls == nil || len(m.Params) == 0 || strings.HasPrefix(m.Name, "__") {
 		return
@@ -773,8 +773,9 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		}
 		// a twin shorter than the method stands for the counts it takes, where the method's own extra parameters are
 		// optional: `s.byteslice(a...b)` is `__byteslice_range`, byteslice's (Integer, ?Integer) aside (decision 496)
-		short := len(tw.Params) < len(m.Params) && len(tw.Params) >= max(req, 1)
-		if !strings.HasPrefix(tw.Name, prefix) || strings.HasPrefix(tw.Name, prefix+"q_") || tw.generic() || tw.Block != nil || len(tw.Params) != len(m.Params) && !short { // `__match_q_2` is match?'s, not match's
+		count, own := tw.positionals(), m.positionals() // a keyword (Time.at's in:) is no argument by position
+		short := count < own && count >= max(req, 1)
+		if !strings.HasPrefix(tw.Name, prefix) || strings.HasPrefix(tw.Name, prefix+"q_") || tw.generic() || tw.Block != nil || count != own && !short { // `__match_q_2` is match?'s, not match's
 			continue
 		}
 		if patternTwins[tw.Name] && !c.dynByUser[m.Name] {
@@ -795,24 +796,31 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		f.openIf(&ast.ExprStmt{X: leaf("x, ok := " + goRender(c.dynClassTest(tw, t)))}, leaf("ok"))
 		f.indent++
 		nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
-		for i := 1; i < len(tw.Params); i++ {
+		for i := 1; i < count; i++ {
 			pt := tw.Params[i].Type
 			nodes = append(nodes, &exprNode{e: expr{x: c.dynArgOf(tw, tw.Params[i].Type, pt, i), typ: pt}})
 		}
+		twin := func(k int) {
+			given := slices.Clip(nodes[:k])
+			if kwh != nil && tw.hasKeywords() {
+				given = append(given, &parser.KeywordHashNode{Elements: []parser.Node{&parser.AssocSplatNode{Value: kwh}}})
+			}
+			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, given, nil))
+		}
 		switch {
 		case short:
-			f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(len(tw.Params)))})
+			f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(count))})
 			f.indent++
-			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes, nil))
+			twin(count)
 			f.indent--
 			f.closeBlock()
 		case opt == 0:
-			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes, nil))
+			twin(count)
 		default:
-			for k := max(req, 1); k <= req+opt; k++ {
+			for k := max(req, 1); k <= min(req+opt, count); k++ {
 				f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(k))})
 				f.indent++
-				f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes[:k], nil))
+				twin(k)
 				f.indent--
 				f.closeBlock()
 			}
@@ -824,6 +832,17 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 			f.closeBlock()
 		}
 	}
+}
+
+// positionals is how many parameters m takes by position.
+func (m *Method) positionals() int {
+	n := 0
+	for _, p := range m.Params {
+		if !p.Keyword {
+			n++
+		}
+	}
+	return n
 }
 
 // hashTwin reports m's twin by its second argument's class too, a Hash's: `gsub(/re/, hash)` is __gsub_regexp_hash.

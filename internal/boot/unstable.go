@@ -343,7 +343,7 @@ func (m *Manifest) diverged(again *Manifest) bool {
 		return true
 	}
 	for i, e := range twins(m.Evals, again.Evals, evalKey) {
-		if e == nil && m.Evals[i].Kind != "run" {
+		if e == nil && !m.Evals[i].traced() {
 			return true
 		}
 	}
@@ -405,7 +405,7 @@ func (m *Manifest) holdingEnv(again *Manifest, fixed []Unstable, defs Defs) []Un
 	methods := twins(m.DefineMethods, again.DefineMethods, methodKey)
 	for i, d := range m.DefineMethods {
 		for _, name := range sortedKeys(d.Captures) {
-			if env := m.heldEnv(d.Captures[name], fixed, methods[i] == nil); env != nil && !strings.HasPrefix(d.Captures[name], "proc@") {
+			if env := m.heldEnv(d.Captures[name], fixed, methods[i] == nil); env != nil && !heldProc(d.Captures[name]) {
 				out = append(out, Unstable{Kind: UnstableCapture, Index: i, Name: name, Env: env})
 			}
 		}
@@ -414,7 +414,7 @@ func (m *Manifest) holdingEnv(again *Manifest, fixed []Unstable, defs Defs) []Un
 	for i, e := range m.Evals {
 		env := m.heldEnv(e.Source, fixed, evals[i] == nil)
 		switch {
-		case env == nil || e.Kind == "run":
+		case env == nil || e.traced():
 		case e.Kind == "const_set":
 			out = append(out, Unstable{Kind: UnstableConst, Index: i, Env: env})
 		default:
@@ -497,7 +497,7 @@ func (m *Manifest) unstableEvals(again *Manifest, defs Defs, changes []envChange
 	var out []Unstable
 	evals := twins(m.Evals, again.Evals, evalKey)
 	for i, e := range m.Evals {
-		if e.Kind == "run" { // the trace's own, which boot never sees and its site compares (decision 374)
+		if e.traced() { // the trace's own, which boot never sees and its site compares (decision 374)
 			continue
 		}
 		other := ""
@@ -522,7 +522,7 @@ func (m *Manifest) unstableEvals(again *Manifest, defs Defs, changes []envChange
 
 // isPlain reports a literal that is data: no Proc, no constant that holds the object, no Mutex.
 func isPlain(lit string) bool {
-	return lit != "" && !strings.HasPrefix(lit, "proc@") && !strings.HasPrefix(lit, "::") && (lit[0] < 'A' || lit[0] > 'Z')
+	return lit != "" && !heldProc(lit) && !strings.HasPrefix(lit, "::") && (lit[0] < 'A' || lit[0] > 'Z')
 }
 
 func (b BranchInfo) at() string { return b.String() + ":" + strconv.Itoa(b.Col) }
@@ -655,4 +655,9 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// heldProc is a captured Proc's record, its literal's place rather than a value (`proc@file:line`, `lambda@file:line`).
+func heldProc(lit string) bool {
+	return strings.HasPrefix(lit, "proc@") || strings.HasPrefix(lit, "lambda@")
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -351,7 +352,36 @@ func (c *Compiler) collectBodyWrite(ctx context.Context, f *File, n parser.Node,
 		}
 		return
 	}
+	if mw.Rest == nil && len(mw.Rights) == 0 && !slices.ContainsFunc(mw.Lefts, func(l parser.Node) bool { _, ok := l.(*parser.ConstantTargetNode); return !ok }) {
+		c.collectConstsOf(ctx, f, mw, scope, locals)
+		return
+	}
 	c.classBodyNode(ctx, f, mw, scope, loadTime)
+}
+
+// collectConstsOf is `FROM, TO = pairs.map { ... }`: a private constant holds the Array, and each target reads its
+// element (builder's XChar; decision 664).
+func (c *Compiler) collectConstsOf(ctx context.Context, f *File, mw *parser.MultiWriteNode, scope []*Class, locals map[string]bool) {
+	loc := mw.Location
+	all := "RugarooAll" + strconv.Itoa(loc.StartOffset)
+	value := mw.Value
+	if _, ok := value.(*parser.ArrayNode); !ok {
+		value = &parser.ArrayNode{Location: value.GetLocation(), Elements: []parser.Node{&parser.SplatNode{Location: value.GetLocation(), Expression: value}}}
+	}
+	c.collectBodyConst(ctx, f, &parser.ConstantWriteNode{Location: loc, Name: all, NameLoc: loc, Value: value}, scope, locals)
+	if k := c.consts[qualify(scope, all)]; k != nil {
+		k.initAt = &loc.StartOffset // before the targets, which stand ahead of the value
+	}
+	if c.privateConsts == nil {
+		c.privateConsts = map[string]bool{}
+	}
+	c.privateConsts[qualify(scope, all)] = true
+	for i, l := range mw.Lefts {
+		t := l.(*parser.ConstantTargetNode) //nolint:forcetypeassert // collectBodyWrite checked them
+		at := parser.Location{StartOffset: t.Location.StartOffset}
+		c.collectBodyConst(ctx, f, &parser.ConstantWriteNode{Location: t.Location, Name: t.Name, NameLoc: t.Location, Value: &parser.CallNode{Location: t.Location, Name: "[]",
+			Receiver: &parser.ConstantReadNode{Location: t.Location, Name: all}, Arguments: &parser.ArgumentsNode{Location: t.Location, Arguments: []parser.Node{&parser.IntegerNode{Location: at, Value: int64(i)}}}}}, scope, locals)
+	}
 }
 
 // constMultiWrite is `A, B = x, y` with constant targets and as many plain values: one constant write each, or nil.

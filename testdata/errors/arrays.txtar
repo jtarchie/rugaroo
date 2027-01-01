@@ -175,20 +175,6 @@ u.each { |x| puts x }
 # error: main.rb:3:
 u = [[1]] #: Array[untyped]
 u[0].each { |x| puts x }
--- super_to_block_method.rb --
-# error: main.rb:11: super from an iterator (its block returns void) is not supported
-class A
-  #: () { (Integer) -> void } -> void
-  def each
-    yield 1
-  end
-end
-
-class B < A
-  def each
-    super
-  end
-end
 -- forwarded_block_passed_arity.rb --
 # error: main.rb:3: the forwarded block takes 2 values but 1 are passed
 #: () { (Integer, Integer) -> Integer } -> Array[Integer]

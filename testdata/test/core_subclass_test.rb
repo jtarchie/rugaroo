@@ -109,6 +109,66 @@ module CoreSubclassTests
     end
   end
 
+  # initialize fills the container, then calls super
+  class FillHash < Hash
+    def initialize(src = nil, default = nil, &blk)
+      src&.each { |k, v| self[k.to_s] = v }
+      default ? super(default) : super(&blk)
+    end
+  end
+
+  class FillArray < Array
+    def initialize(n)
+      self << 1
+      super(n, 0)
+    end
+  end
+
+  class Walk
+    #: () { (Integer) -> void } -> void
+    def each
+      yield 1
+      yield 2
+    end
+  end
+
+  class LoudWalk < Walk
+    attr_reader :calls
+
+    def initialize = @calls = 0
+
+    #: () { (Integer) -> void } -> void
+    def each
+      @calls += 1
+      super
+    end
+  end
+
+  class LongWalk < LoudWalk
+    #: () { (Integer) -> void } -> void
+    def each
+      super
+      yield 3
+    end
+  end
+
+  class Slot
+    #: (bool) -> void
+    def initialize(on)
+      @on = on
+      @v = Pt3.new(1)
+    end
+
+    #: () -> void
+    def swap
+      v = @on ? RestShown.new : nil
+      @v = v
+    end
+
+    #: () -> String
+    def kind = @v.class.name.to_s
+  end
+
   class CoreSubclassTest < Minitest::Test
     CORES = [String, Array, Hash, Set, StringIO, Time, Regexp, Exception, Struct, Numeric].freeze
 
@@ -648,6 +708,72 @@ module CoreSubclassTests
 
     def test_to_s_with_only_optional_arguments
       assert_equal "k0 d1 r0", [KwShown.new, KeyShown.new, RestShown.new].join(" ")
+    end
+
+    def test_entries_stored_before_super_stay
+      assert_equal({ "a" => 1 }, FillHash.new({ a: 1 }).to_h)
+      assert_equal [7, "qq", 0], [FillHash.new({ a: 1 }, 7)["z"], FillHash.new { |_h, k| k * 2 }["q"], FillHash.new.size]
+      assert_equal [0, 0], FillArray.new(2).to_a
+    end
+
+    def test_super_passes_the_block_of_a_yielding_method
+      seen = [] #: Array[Integer]
+      w = LongWalk.new
+      w.each { |x| seen << x }
+      w.each do |x|
+        break if x == 2
+
+        seen << x
+      end
+      assert_equal [[1, 2, 3, 1], 2], [seen, w.calls]
+    end
+
+    def test_an_ivar_takes_another_class_or_nil
+      a = Slot.new(true)
+      b = Slot.new(false)
+      first = a.kind
+      a.swap
+      b.swap
+      assert_equal ["CoreSubclassTests::Pt3", "CoreSubclassTests::RestShown", "NilClass"], [first, a.kind, b.kind]
+    end
+  end
+
+  class Squares < Array
+    def total = sum
+  end
+
+  class Stamped < Time
+    attr_reader :tag
+
+    def mark(tag)
+      localtime(3600)
+      @tag = tag
+      self
+    end
+  end
+
+  class HeldClassTest < Minitest::Test
+    def one(k) = k.at(5)
+
+    def zoned(k) = k.at(1.5, in: "+05:00").hour
+
+    def test_an_array_subclass_takes_a_size_and_a_block
+      l = Squares.new(3) { |i| i * i }
+      assert_equal [[0, 1, 4], 5, Squares], [l.to_a, l.total, l.class]
+      assert_equal %w[A A], Squares.new(2) { "a" }.map(&:upcase)
+      assert_empty Squares.new(0) { |i| i }
+    end
+
+    def test_a_held_class_makes_its_own_time
+      assert_equal [Time, Stamped], [one(Time).class, one(Stamped).class]
+      assert_equal [5, 5], [zoned(Time), zoned(Stamped)]
+    end
+
+    def test_utc_and_localtime_answer_the_object
+      t = Stamped.at(0)
+      assert_equal [Stamped, Stamped, Stamped], [t.utc.class, t.localtime.class, t.gmtime.class]
+      assert_same t, t.utc
+      assert_equal [:x, 3600], [t.mark(:x).tag, t.utc_offset]
     end
   end
 end

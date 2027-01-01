@@ -736,3 +736,8 @@ func (self *Hash[K, V]) _ShiftAny() any {
 	rbHashDropAt(self, i)
 	return pair
 }
+
+// rbHashInit is Hash#initialize in a subclass's super: src's default, over the entries dst has.
+func rbHashInit[K, V comparable](dst, src *Hash[K, V]) {
+	dst.defVal, dst.hasDef, dst.defProc = src.defVal, src.hasDef, src.defProc
+}

@@ -135,6 +135,9 @@ func (f *fctx) genCallRewrite(n *parser.CallNode, expected Type) (expr, bool) {
 	if e, ok := f.genericParameters(n); ok {
 		return e, true
 	}
+	if e, ok := f.dynArity(n); ok {
+		return e, true
+	}
 	if e, ok := f.genFoldOrLower(n, expected); ok {
 		return e, true
 	}
@@ -148,6 +151,9 @@ func (f *fctx) genCallRewrite(n *parser.CallNode, expected Type) (expr, bool) {
 	}
 	if e, ok := f.runtimeExtend(n); ok {
 		return e, true
+	}
+	if rw := f.indexedMap(n); rw != nil {
+		return f.genCall(rw, expected), true
 	}
 	f.noteRuntimeRegexp(n)
 	if e, ok := f.callSugar(n, expected); ok {
@@ -414,6 +420,33 @@ func (f *fctx) genDescent(n *parser.CallNode, expected Type) (expr, bool) {
 	call := *n
 	call.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: []parser.Node{&boxedNode{args[0]}}}
 	return f.genCall(&call, expected), true
+}
+
+// indexedMap is `x.map.with_index(off) { |v, i| }` on an untyped x as `x.each.with_index(off).map { |v, i| }`, or nil:
+// Array#map's own Enumerator has a type a wrapper cannot hold, while each's pairs reach the same block (decision 663).
+// Only for a block that names both, as the pair would be a lone parameter's value.
+func (f *fctx) indexedMap(n *parser.CallNode) *parser.CallNode {
+	m, ok := n.Receiver.(*parser.CallNode)
+	if !ok || n.Name != "with_index" && n.Name != "each_with_index" || m.Receiver == nil || m.Arguments != nil || m.Block != nil ||
+		m.Name != "map" && m.Name != "collect" && m.Name != "flat_map" && m.Name != "collect_concat" {
+		return nil
+	}
+	blk, ok := n.Block.(*parser.BlockNode)
+	if !ok || len(blockParamNames(blk)) < 2 || !isAny(f.probeType(m.Receiver, nil)) {
+		return nil
+	}
+	for _, cls := range f.c.classList {
+		if e := cls.Methods[m.Name]; e != nil && e.File != nil && !e.File.isPrelude() {
+			return nil // a class of the program's own answers what it likes
+		}
+	}
+	each := *m
+	each.Name = "each"
+	pairs := *n
+	pairs.Receiver, pairs.Block = &each, nil
+	out := *m
+	out.Receiver, out.Block = &pairs, n.Block
+	return &out
 }
 
 // handsBack reports a block body that ends in its parameter name, which it never assigns.

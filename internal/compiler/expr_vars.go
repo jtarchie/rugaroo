@@ -104,7 +104,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 // widenGemIvar makes a gem's ivar hold one more write's type, as a user's (joinIvar), else untyped: a Symbol the gem
 // stores and the Float the program's `obj.x = 3.5` does (decision 645).
 func (f *fctx) widenGemIvar(n parser.Node, iv *Ivar, val expr) {
-	if !f.discover || !f.lenient() || fitsValue(val, iv.Type) || isAny(val.typ) || isVoid(val.typ) {
+	if !f.discover || !f.lenient() || fitsIvar(val, iv.Type) || isAny(val.typ) || isVoid(val.typ) {
 		return
 	}
 	t := val.typ
@@ -116,8 +116,17 @@ func (f *fctx) widenGemIvar(n parser.Node, iv *Ivar, val expr) {
 	iv.Type = TAny{}
 }
 
+// fitsIvar is fitsValue, except that a T? fits an ivar of a class only where T does: fits leaves a T? to its caller's nil
+// check, which let a String? into an ivar first given a placeholder Module (addressable's `@v = NONE`, decision 663).
+func fitsIvar(val expr, to Type) bool {
+	return fitsValue(val, to) && (!isOpt(val.typ) || fits(stripOpt(val.typ), stripOpt(to)))
+}
+
 // untypedParamOver: an untyped gem param's class is unknown, so the ivar can't keep its placeholder's (net-ftp @sock, decision 458).
 func (f *fctx) untypedParamOver(v parser.Node, val expr, iv *Ivar) bool {
+	if tc, ok := stripOpt(iv.Type).(TClass); ok && isAny(val.typ) && !val.provisional && tc.C.metaOf != nil && strings.HasPrefix(tc.C.metaOf.Name, anonPrefix) {
+		return true // `@v = NONE`, a bare Module.new: a marker, never what the ivar holds (decision 663)
+	}
 	r, ok := v.(*parser.LocalVariableReadNode)
 	return ok && isAny(val.typ) && isClassObj(iv.Type) && f.m != nil &&
 		slices.ContainsFunc(f.m.Params, func(p Param) bool { return p.Name == r.Name })
@@ -139,7 +148,7 @@ func (f *fctx) joinIvar(iv *Ivar, val expr, value parser.Node) {
 	if f.m != nil && f.m.valueGen && f.m.attrWriter && (isNil(val.typ) || isOpt(val.typ)) { // `pt.x = nil`: a member typed from its uses may be nil (decision 358)
 		iv.Type = optOf(iv.Type)
 	}
-	if fitsValue(val, iv.Type) {
+	if fitsIvar(val, iv.Type) {
 		return
 	}
 	if j, ok := join(iv.Type, val.typ); ok && !isAny(j) { // else the write's own error says why (noJoinReason)

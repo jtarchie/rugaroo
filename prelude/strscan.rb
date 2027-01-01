@@ -65,6 +65,9 @@ class StringScanner < Object
   #: () -> bool
   def eos? = %x{ Boolean(self.pos >= len(self.str)) }
 
+  #: () -> bool
+  def rest? = !eos?
+
   #: () -> String
   def rest = %x{ String(self.str[self.pos:]) }
 

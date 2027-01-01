@@ -75,7 +75,7 @@ func (c *Compiler) linkAliases(ctx context.Context) {
 			c.errorf(a.f, a.n, "undefined method '%s' for class '%s'", a.oldName, a.cls.RubyName)
 		}
 		// a Hash subclass's alias of a Hash method stays Hash's (a free func on the embedded Hash, decision 165), under the new name
-		fromHash := a.cls.hashBase && e.Owner == a.cls.Super && e.M.Node != nil && (e.M.Kind == kindDef || e.M.Kind == kindPrimitive)
+		fromHash := a.cls.hashBase && e.Owner == a.cls.Super && !e.Owner.hashBase && e.M.Node != nil && (e.M.Kind == kindDef || e.M.Kind == kindPrimitive)
 		if !fromHash && (len(e.Owner.TypeParams) > 0 || e.M.Node == nil || e.M.Kind != kindDef || containsSuper(e.M.Node.Body)) {
 			if c.gemFile(a.f) { // a forwarder instead of a copy
 				c.aliasForwarder(ctx, a, e)
@@ -740,6 +740,9 @@ var singletonAttrs = map[string]bool{"attr_reader": true, "attr_writer": true, "
 // (prism 1.9.0's `Source.for: (String) -> Source` for a 3-param def) is inferred, as without one (decision 427).
 func (c *Compiler) fittingSig(f *File, cls *Class, n *parser.DefNode) *rbs.MethodDecl {
 	sd := c.sigMethod(cls, n.Name)
+	if sd != nil && n.Name == "<=>" && c.gemFile(f) && len(sd.Overloads) == 1 && untypedCompare(sd.Overloads[0]) {
+		sd = nil // money's `def <=>: (untyped) -> untyped`: says nothing, and would undo what Comparable says it answers (decision 663)
+	}
 	if sd == nil || !c.gemFile(f) || slices.ContainsFunc(sd.Overloads, func(o *rbs.MethodType) bool { return sigFitsDef(o, n.Parameters) }) {
 		return sd
 	}
@@ -747,6 +750,15 @@ func (c *Compiler) fittingSig(f *File, cls *Class, n *parser.DefNode) *rbs.Metho
 		c.warn(f, n, "the signature of %s does not fit its parameters and is ignored", n.Name)
 	}
 	return nil
+}
+
+// untypedCompare reports `(untyped) -> untyped`, a <=> signature no more than the def says.
+func untypedCompare(o *rbs.MethodType) bool {
+	if _, ok := o.Return.(rbs.Untyped); !ok || len(o.Params) != 1 {
+		return false
+	}
+	_, ok := o.Params[0].Type.(rbs.Untyped)
+	return ok
 }
 
 // sigFitsDef reports a sig arm the def can bind: as many positional params, a rest on both sides or neither, and each
