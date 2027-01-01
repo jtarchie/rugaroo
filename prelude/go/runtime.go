@@ -2361,6 +2361,15 @@ func rbIntShlWrap(x, n Integer) Integer {
 	return x << n
 }
 
+// rbShlGem is a gem's `x << n` by a literal of 8 or more on an untyped x: an Integer wraps as a typed one does
+// (tzinfo's `(high << 32) | low`, read back as a signed 64-bit time), anything else takes its own <<.
+func rbShlGem(x any, n Integer, dyn func(int, any, ...any) any) any {
+	if i, ok := rbUnbox(x).(Integer); ok {
+		return rbIntShlWrap(i, n)
+	}
+	return dyn(rbCall, x, n)
+}
+
 // rbHasMissing reports whether v's class answers unknown names through method_missing.
 func rbHasMissing(v any) bool {
 	_, ok := v.(interface{ DynMethodMissing(...any) any })

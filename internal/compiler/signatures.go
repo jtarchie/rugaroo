@@ -289,8 +289,44 @@ func (c *Compiler) distrustSigParams(m *Method) {
 			return ok && r.Name == p.Name && !slices.Contains(nilMethodsMRI, call.Name)
 		}) {
 			m.Params[i].Type = TAny{}
+		} else if c.ownCallGives(m, i, tc.C) {
+			m.Params[i].Type = TAny{}
 		}
 	}
+}
+
+// ownCallGives reports a call of m in its own class that passes, as argument i, an object of another class the gem's
+// signatures name: money's `symbol_value_from: (Hash[Symbol, untyped] rules)` is called as `symbol_value_from(rules)`,
+// whose reader is signed `attr_reader rules: FormattingRules` (decision 664).
+func (c *Compiler) ownCallGives(m *Method, i int, want *Class) bool {
+	if m.Owner == nil {
+		return false
+	}
+	for _, from := range m.Owner.MethodList {
+		if from == m || from.Node == nil || from.Node.Body == nil || from.File != m.File {
+			continue
+		}
+		if anyNode(from.Node.Body, func(n parser.Node) bool {
+			call, ok := n.(*parser.CallNode)
+			if !ok || call.Name != m.Name || call.Receiver != nil && !isSelf(call.Receiver) || len(callArgs(call)) <= i {
+				return false
+			}
+			arg, ok := callArgs(call)[i].(*parser.CallNode)
+			if !ok || arg.Receiver != nil || arg.Arguments != nil || arg.Block != nil {
+				return false
+			}
+			e := m.Owner.lookup(arg.Name)
+			if e == nil || e.M == m || e.M.Kind != kindAttrReader && e.M.sig == nil && e.M.sigText == "" {
+				return false
+			}
+			c.resolveMethod(e.M)
+			got, ok := stripOpt(e.M.Ret).(TClass)
+			return ok && !got.C.universal && !got.C.isSubclassOf(want)
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveBlock types m's block: its signature's, or for a def without one what its super passes on, which it reports.
@@ -517,9 +553,12 @@ func (c *Compiler) paramSig(m *Method) (string, bool) {
 			bps[i] = "untyped"
 			m.pendingBlock = append(m.pendingBlock, pendingParam{key: yieldKey(m, i), name: "yield's argument " + strconv.Itoa(i+1)})
 		}
-		splat := splatYields(from.Node.Body)
+		splat := c.anyCountYields(from)
 		if splat { // `yield(*xs)`: the block takes the elements, `{ (*T) -> R }` (decision 363)
 			bps[0] = "*untyped"
+			if !splatYields(from.Node.Body) { // `yield x` here and `yield x, i` there: no one type
+				m.pendingBlock = nil
+			}
 		}
 		ret := "void"
 		// a gem method's tail yield is its value (`if owned? then yield else @lock.synchronize { yield } end`, decision 226;

@@ -135,6 +135,9 @@ func (f *fctx) genCallRewrite(n *parser.CallNode, expected Type) (expr, bool) {
 	if e, ok := f.genericParameters(n); ok {
 		return e, true
 	}
+	if e, ok := f.dynArity(n); ok {
+		return e, true
+	}
 	if e, ok := f.genFoldOrLower(n, expected); ok {
 		return e, true
 	}

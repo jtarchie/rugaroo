@@ -695,10 +695,15 @@ func (c *Compiler) emitSelfSingletons(ctx context.Context, cls *Class, sites []s
 
 // addSynthDefs parses src's defs and adds them to cls, pinned to at's line in f.
 func (c *Compiler) addSynthDefs(ctx context.Context, f *File, at parser.Node, cls *Class, src string, public ...string) {
+	c.addSynthDefsIn(ctx, f, at, cls, src, c.nestingOf(cls), public...)
+}
+
+// addSynthDefsIn is addSynthDefs with the constants of scope in reach.
+func (c *Compiler) addSynthDefsIn(ctx context.Context, f *File, at parser.Node, cls *Class, src string, scope []*Class, public ...string) {
 	const label = "define_singleton_method template"
 	sf := c.synthFile(ctx, f, at, label, src, synthOpt{Origin: originSource, Pin: true})
 	for _, def := range c.synthDefs(f, at, label, sf) {
-		c.addDef(sf, cls, def, def.Name != "method_missing" && !strings.HasPrefix(def.Name, "__rugaroo_smdef_") && !slices.Contains(public, def.Name), c.nestingOf(cls)) // a recording call may have a receiver
+		c.addDef(sf, cls, def, def.Name != "method_missing" && !strings.HasPrefix(def.Name, "__rugaroo_smdef_") && !slices.Contains(public, def.Name), scope) // a recording call may have a receiver
 	}
 }
 

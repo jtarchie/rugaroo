@@ -276,6 +276,7 @@ func (c *Compiler) emitTables() {
 	c.emitSendOn()
 	c.emitSendIn()
 	c.emitAliasKeys()
+	c.emitDynArities()
 	c.emitClassOf()
 	c.emitModIsA()
 	c.emitFrozenFlag()

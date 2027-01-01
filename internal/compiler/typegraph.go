@@ -1589,6 +1589,9 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 		call := *n
 		call.Name, n = name, &call
 	}
+	if n.Block == nil && heldByClass(n, recv, n.Name) {
+		return TAny{}
+	}
 	t := g.callOn0(m, n, recv, args)
 	if !g.resolved && t != nil && holdsUntyped(t) && holdsUnknown(recv) { // `{}.sort_by { }.to_h` before anything is stored: not known yet, not untyped for good
 		return tgUnknown
@@ -3685,6 +3688,10 @@ func (g *typeGraph) reassigned(m *Method, name string, v Type) {
 		v = eraseUnknown(v)
 		if p.Rest {
 			v = elemOf(v)
+		}
+		if _, proc := stripOpt(v).(TFunc); proc && g.gemKey[p.Pending] { // `observer = block` beside callers' objects (concurrent-ruby's observer sets; decision 664)
+			g.flow(ownSlot(p.Pending), v)
+			continue
 		}
 		if holdsAny(v) && !isAny(v) { // as a call's argument holding untyped: left out of the join
 			if !g.gemKey[p.Pending] { // it alone would type a parameter no call does

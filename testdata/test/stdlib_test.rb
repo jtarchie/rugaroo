@@ -2844,6 +2844,7 @@ module StdlibTests
       assert_equal "abc", sc.rest
       assert_equal 3, sc.start
       refute sc.eos?
+      assert sc.rest?
       assert_equal 1, Scan.new("x", nil).start
     end
   end

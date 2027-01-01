@@ -285,7 +285,8 @@ func (c *Compiler) forwardsAsRest(f *File, d *parser.DefNode) {
 		}
 		return false
 	})
-	if len(calls) == 0 || len(calls) == 1 && !forwardsToExpr(calls[0]) {
+	// `def method_missing(name, ...) = known?(name) ? self[name] : super` forwards by a bare super alone, which passes the three (bindata)
+	if len(calls) == 0 && (d.Name != "method_missing" || zsuperIn(d.Body) == nil) || len(calls) == 1 && !forwardsToExpr(calls[0]) {
 		return
 	}
 	rest, kw, blk := "fwd_rest_", "fwd_kw_", "fwd_blk_"

@@ -355,14 +355,16 @@ func (c *Compiler) emitConstTable(cls *Class) {
 				}
 				return &ast.CompositeLit{Elts: xs(strLit(short), v, id(strconv.FormatBool(inherited)))}
 			}
-			all = append(all, entry())
+			if !c.privateConsts[full] { // `constants` leaves a private one out; const_get finds it
+				all = append(all, entry())
+			}
 			if _, seen := byName[short]; !seen {
 				names = append(names, short)
 			}
 			byName[short] = append(byName[short], entry())
 		}
 	}
-	if len(all) == 0 {
+	if len(names) == 0 {
 		c.decl(noConsts, true, "")
 		return
 	}

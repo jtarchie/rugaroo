@@ -582,6 +582,33 @@ func splatYields(body parser.Node) bool {
 	return found
 }
 
+// anyCountYields reports a def whose block takes any count: one that yields a splat, or a gem's that yields one value
+// here and two there (mime-types' each_file_line), which no annotation can be added to (decision 664).
+func (c *Compiler) anyCountYields(m *Method) bool {
+	if splatYields(m.Node.Body) {
+		return true
+	}
+	if !c.gemFile(m.File) {
+		return false
+	}
+	n, differ := -1, false
+	walkNode(m.Node.Body, func(x parser.Node) (bool, bool) {
+		if opensScope(x) || isDefined(x) {
+			return false, false
+		}
+		if y, ok := x.(*parser.YieldNode); ok {
+			k := 0
+			if y.Arguments != nil {
+				k = len(y.Arguments.Arguments)
+			}
+			differ = differ || n >= 0 && k != n
+			n = k
+		}
+		return false, true
+	})
+	return differ
+}
+
 // yieldShape is the block an unannotated def yields to: how many values
 // each yield passes (all must agree), and whether block_given? makes it
 // optional. ok is false for a def that does not yield, or names its block.
@@ -591,7 +618,7 @@ func (c *Compiler) yieldShape(m *Method) (n int, optional, ok bool) {
 	}
 	n = -1
 	agree := true
-	if splatYields(m.Node.Body) { // `yield(*args)`, user or gem code: a *rest block (decisions 363, 497)
+	if c.anyCountYields(m) { // `yield(*args)`, user or gem code: a *rest block (decisions 363, 497)
 		n = 1 // the *rest (decision 363)
 		walkNode(m.Node.Body, func(x parser.Node) (bool, bool) {
 			if c, ok := x.(*parser.CallNode); ok && c.Receiver == nil && c.Name == "block_given?" {

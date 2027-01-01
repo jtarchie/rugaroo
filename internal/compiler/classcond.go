@@ -246,6 +246,9 @@ func (c *Compiler) loadAutoload(ctx context.Context, f *File, n *parser.CallNode
 			target = p
 		}
 	}
+	if sym, ok := symbolName(args[0]); target == "" && ok && c.gemFile(f) {
+		target = c.bootedAutoload(qualify(scope, sym)) // a computed path boot followed, before a class body below reads the constant
+	}
 	if target == "" {
 		if !c.gemFile(f) {
 			c.errorf(f, n, "autoload: cannot load such file -- %s (an autoload is a require at compile time, decision 195)", f.text(args[1].GetLocation()))
@@ -268,6 +271,16 @@ func (c *Compiler) loadAutoload(ctx context.Context, f *File, n *parser.CallNode
 	if uf := c.loadUserFile(ctx, target, src); uf != nil {
 		c.addMainStmt(f, &loadFile{call: n, file: uf})
 	}
+}
+
+// bootedAutoload is the file boot loaded when the program reached the autoloaded constant full, or "".
+func (c *Compiler) bootedAutoload(full string) string {
+	for _, a := range c.bootAutoloads {
+		if a.Resolved && a.Loaded != "" && a.Owner+"::"+a.Const == full {
+			return a.Loaded
+		}
+	}
+	return ""
 }
 
 // pendingAutoload is a gem's `autoload :X, computed_path` (decision 175): X's file is placed where it registers.

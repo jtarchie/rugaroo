@@ -69,6 +69,15 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 		c.collectRunEval(ctx, f, ln, e)
 		return
 	}
+	if e.Kind == "run_class" {
+		target := c.evalReceiver(f, ln)
+		site := boot.Loc{File: f.path, Line: ln}
+		if target == nil || slices.ContainsFunc(c.evalUnits[site], func(u evalUnit) bool { return u.src == wrapBigLiterals(e.Source) }) {
+			return // on a class only the run knows, or one boot saw as the gem loaded
+		}
+		e.Kind, e.Self = "class_eval", target.RubyName
+		c.evalSources[site] = append(c.evalSources[site], e)
+	}
 	if strings.HasSuffix(e.Kind, "eval_block") {
 		c.collectBlockEval(ctx, f, ln, e)
 		return
@@ -145,6 +154,20 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 	default:
 		c.errorAt(srcPos{f, ln}, "a %s on %q: rugaroo compiles a string eval only on a named module, from boot (decision 204)", e.Kind, e.Self)
 	}
+}
+
+// evalReceiver is the constant a `BinData.module_eval <<-END` at line ln of f names, or nil. A trace cannot say which
+// module a class_eval ran on, so only one the source names is compiled (decision 664).
+func (c *Compiler) evalReceiver(f *File, ln int) *Class {
+	var out *Class
+	anyNode(f.Root, func(n parser.Node) bool {
+		call, ok := n.(*parser.CallNode)
+		if ok && (call.Name == "module_eval" || call.Name == "class_eval") && call.Receiver != nil && f.line(call.Location.StartOffset) == ln {
+			out = c.lookupClassRef(f, call.Receiver)
+		}
+		return out != nil
+	})
+	return out
 }
 
 // collectRunEval keeps a string the trace saw evaluated at run time, at line ln of f, for its call site (decision 374):

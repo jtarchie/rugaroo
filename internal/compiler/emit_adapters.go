@@ -237,8 +237,8 @@ func (c *Compiler) emitCmpAdapter(cls *Class, recv string) {
 }
 
 // emitCmpAny gives Comparable#== the class's own `<=>` for an object of another class, which MRI calls too: the call,
-// where its parameter takes the object, else the NoMethodError of a body that starts by asking the other for a method no
-// other class has (`n <=> other.n`). A body that looks at the other first (`return unless other.is_a?(Card)`) gets
+// where its parameter takes the object, else the NoMethodError of a body that starts by asking the other for a method it
+// does not have (`n <=> other.n`). A body that looks at the other first (`return unless other.is_a?(Card)`) gets
 // neither: such a `<=>` answers nil, so the two are not equal (decision 501).
 func (c *Compiler) emitCmpAny(cls *Class, recv string) {
 	eq, e := cls.lookup("=="), cls.lookup("<=>")
@@ -258,12 +258,21 @@ func (c *Compiler) emitCmpAny(cls *Class, recv string) {
 		body = []ast.Stmt{retX(goCall("rbEq", "[any]", r, goCall("Integer", "", intLit("0"))))}
 	default:
 		name := c.firstAsked(e.M)
-		if name == "" || slices.ContainsFunc(c.classList, func(k *Class) bool {
-			return !slices.Contains(k.ancestors(), cls) && !slices.Contains(cls.ancestors(), k) && (k.lookup(name) != nil || k.File != nil && !k.File.isPrelude() && k.lookup("method_missing") != nil && !k.lookup("method_missing").Owner.universal)
-		}) {
+		if name == "" {
 			return
 		}
-		body = []ast.Stmt{panicX(goCall("rbNoMethod", "", strLit(name), o, id("false")))}
+		var answer []ast.Expr // the other classes with that method, or a method_missing: not equal, as with no _CmpAny (decision 664)
+		for _, k := range c.classList {
+			mm := k.lookup("method_missing")
+			if !k.IsModule && !k.universal && !slices.Contains(k.ancestors(), cls) && !slices.Contains(cls.ancestors(), k) &&
+				(k.lookup(name) != nil || k.File != nil && !k.File.isPrelude() && mm != nil && !mm.Owner.universal) {
+				answer = append(answer, intLit(strconv.Itoa(c.classID(k))))
+			}
+		}
+		if len(answer) > 0 {
+			body = append(body, &ast.SwitchStmt{Tag: goCall("rbClassID", "", o), Body: &ast.BlockStmt{List: []ast.Stmt{caseOf(answer, retX(id("false"))), caseOf(nil)}}})
+		}
+		body = append(body, panicX(goCall("rbNoMethod", "", strLit(name), o, id("false"))))
 	}
 	c.decl(c.funcOf("(self "+recv+")", "_CmpAny", "", "o any", "Boolean", body...), false, "")
 }

@@ -217,6 +217,9 @@ func (f *fctx) coerceToAny(e expr) ast.Expr {
 
 // coerceToVar is e as a type variable's value: as it is, or asserted in gem code.
 func (f *fctx) coerceToVar(n parser.Node, e expr, to TVar) ast.Expr {
+	if isNil(e.typ) && to.Name != "Self" && f.m != nil && setterName(f.m.Name) && f.nilAsZero() {
+		return goZero(f.c.goType(to))
+	}
 	if ec, ok := e.typ.(TClass); ok && to.Name == "Self" && f.lenient() && ec.C.isStruct() { // a gem's `self.class.new(...)` as self's type
 		return &ast.TypeAssertExpr{X: goCall("any", "", nodeOf(e)), Type: ast.NewIdent("Self")}
 	}
@@ -651,7 +654,7 @@ func converts(t TClass) bool {
 // a real nil. ponytail: a gem override typed by its parent (concurrent-ruby's CachedThreadPool#ns_initialize ends in an
 // `if` that is nil on MRI) gives T's zero value where it gives nil; make the slot T? with an adapter to fix (decision 251).
 func (f *fctx) nilAsZero() bool {
-	return f.discover || f.lenient() && f.m != nil && f.m.inherited != nil && f.closures == 0
+	return f.discover || f.lenient() && f.m != nil && f.closures == 0 && (f.m.inherited != nil || setterName(f.m.Name)) // an assignment's value is its right side, so what a writer returns is never seen (bindata's `def []=(k, v) = (super unless v.nil?)`)
 }
 
 // sameButUntyped reports whether a and b differ only where one of them is

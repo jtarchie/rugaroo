@@ -499,6 +499,49 @@ func (c *Compiler) emitAliasKeys() {
 	}
 }
 
+// dynArity is `x.method(:name).arity` on an untyped x, which decides how a gem calls it (hashie's `to_hash` with or
+// without options): the program's classes are known, so a switch over them answers it (decision 664).
+func (f *fctx) dynArity(n *parser.CallNode) (expr, bool) {
+	r, ok := n.Receiver.(*parser.CallNode)
+	if !ok || n.Name != "arity" || n.Arguments != nil || n.Block != nil || r.Name != "method" || r.Receiver == nil || r.Block != nil || len(callArgs(r)) != 1 {
+		return expr{}, false
+	}
+	name := literalName(callArgs(r)[0])
+	if name == "" || !isAny(f.probeType(r.Receiver, nil)) {
+		return expr{}, false
+	}
+	if f.c.dynArities == nil {
+		f.c.dynArities = map[string]bool{}
+	}
+	f.c.dynArities[name] = true
+	return expr{x: goCall("rbArity_"+goMethodName(name), "", f.coerce(r, f.genExpr(r.Receiver, nil), TAny{})), typ: f.cls("Integer")}, true
+}
+
+// emitDynArities emits each noted rbArity_X: the arity of X by the receiver's class, MRI's NameError where it has none.
+func (c *Compiler) emitDynArities() {
+	for _, name := range slices.Sorted(maps.Keys(c.dynArities)) {
+		ids := map[int][]ast.Expr{}
+		for _, cls := range c.classList {
+			if cls.IsModule || cls.universal {
+				continue
+			}
+			if e := cls.lookup(name); e != nil {
+				_, n := methodParams(e.M, len(overloads(e.M)) > 0)
+				ids[n] = append(ids[n], intLit(strconv.Itoa(c.classID(cls))))
+			}
+		}
+		arms := make([]ast.Stmt, 0, len(ids)+1)
+		for _, n := range slices.Sorted(maps.Keys(ids)) {
+			arms = append(arms, caseOf(ids[n], retX(intLit(strconv.Itoa(n)))))
+		}
+		arms = append(arms, caseOf(nil)) // default: gocritic rejects a one-case switch
+		sw := &ast.SwitchStmt{Tag: goCall("rbClassID", "", id("o")), Body: &ast.BlockStmt{List: arms}}
+		msg := &ast.BinaryExpr{X: strLit("undefined method '" + name + "' for class '"), Op: token.ADD, Y: &ast.BinaryExpr{X: goCall("rbClassName", "", id("o")), Op: token.ADD, Y: strLit("'")}}
+		c.decl(c.funcOf("", "rbArity_"+goMethodName(name), "", "o any", "Integer", sw,
+			panicX(goCall("NewNameError", "", goCall("Ref", "", goCall("String", "", msg))))), false, "")
+	}
+}
+
 // genUnboundMethod is Klass.instance_method(:name): UnboundMethod[^(Klass, ...) -> R], a closure taking the receiver first.
 func (f *fctx) genUnboundMethod(n parser.Node, recv expr, name string, public bool) expr {
 	meta := f.metaOfType(recv.typ)

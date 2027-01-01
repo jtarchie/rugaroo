@@ -735,6 +735,19 @@ func (f *fctx) dynTwin(name string, args []parser.Node) (string, []parser.Node) 
 	return name, args
 }
 
+// gemShift is a gem's `x << 32` on an untyped x: rbShlGem (decisions 324, 664).
+func (f *fctx) gemShift(recv expr, name string, args []parser.Node) (expr, bool) {
+	if name != "<<" || len(args) != 1 || !f.lenient() {
+		return expr{}, false
+	}
+	by, ok := args[0].(*parser.IntegerNode)
+	if !ok || by.Value < 8 { // `list << 1`
+		return expr{}, false
+	}
+	f.c.noteDyn(name)
+	return expr{x: goCall("rbShlGem", "", f.coerce(by, recv, TAny{}), intLit(strconv.FormatInt(by.Value, 10)), id(rbDynFn(name))), typ: TAny{}}, true
+}
+
 // genDynCall sends a method to an untyped value: see docs/dynamic-dispatch.md.
 // Like MRI, only a call with an explicit receiver (other than self) cannot
 // reach a private method; send (implicitCall) can.
@@ -743,6 +756,9 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	// no dynamic use, no warning, and its result is not known either
 	unk := f.c.unknownNow() && isUnknown(recv.typ)
 	if e, ok := f.gemDynShortcut(n, recv, name, args); ok && !unk {
+		return e
+	}
+	if e, ok := f.gemShift(recv, name, args); ok && !unk {
 		return e
 	}
 	name, args = f.dynTwin(name, args)
@@ -1377,7 +1393,7 @@ func (f *fctx) dynBlockValue(n parser.Node, block parser.Node) (ast.Expr, bool) 
 // a dynamic block: its self is whatever instance_eval later gives it, so its own calls are dynamic on that, else the
 // class it was written in (decision 324).
 func (f *fctx) rebindableBlock(n parser.Node, b *parser.BlockNode, typedSelf bool) (ast.Expr, bool) {
-	if !f.lenient() || !typedSelf && !f.selfClassObj && !isAny(f.selfType) || f.selfCode == "" {
+	if !f.lenient() && !typedSelf || !typedSelf && !f.selfClassObj && !isAny(f.selfType) || f.selfCode == "" {
 		return nil, false
 	}
 	names := f.blockParamList(b.Parameters)

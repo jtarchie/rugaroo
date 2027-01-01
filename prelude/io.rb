@@ -215,16 +215,16 @@ class IO < Object
   #: (String, untyped) -> Integer
   def self.binwrite(path, data) = File.write(path, data)
 
-  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) ?{ (String) -> untyped } -> Array[String]
-  def self.readlines(path, a = $/, b = nil, chomp: false, mode: "r") = File.readlines(path, a, b, chomp: chomp, mode: mode)
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String, ?encoding: untyped) ?{ (String) -> untyped } -> Array[String]
+  def self.readlines(path, a = $/, b = nil, chomp: false, mode: "r", encoding: nil) = File.readlines(path, a, b, chomp: chomp, mode: mode, encoding: encoding)
 
-  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) { (String) -> untyped } -> nil
-  def self.foreach(path, a = $/, b = nil, chomp: false, mode: "r")
-    File.foreach(path, a, b, chomp: chomp, mode: mode) { |line| yield line }
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String, ?encoding: untyped) { (String) -> untyped } -> nil
+  def self.foreach(path, a = $/, b = nil, chomp: false, mode: "r", encoding: nil)
+    File.foreach(path, a, b, chomp: chomp, mode: mode, encoding: encoding) { |line| yield line }
   end
 
-  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) -> Enumerator[String]
-  def self.__foreach_enum(path, a = $/, b = nil, chomp: false, mode: "r") = File.__foreach_enum(path, a, b, chomp: chomp, mode: mode)
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String, ?encoding: untyped) -> Enumerator[String]
+  def self.__foreach_enum(path, a = $/, b = nil, chomp: false, mode: "r", encoding: nil) = File.__foreach_enum(path, a, b, chomp: chomp, mode: mode, encoding: encoding)
 
   # [rows, columns] of the terminal self is (TIOCGWINSZ); Errno::ENOTTY when it is none.
   #: () -> [Integer, Integer]

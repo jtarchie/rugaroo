@@ -485,11 +485,11 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(tmp), superField(sup))}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(n, built, TClass{C: sup})}})
 		return expr{x: goExpr(tmp), typ: TClass{C: cls}}
 	}
-	if sup := cls.Super; cls.hashBase && !cls.family && sup.RubyName == "Hash" && len(exprs) == 0 && (len(args) > 0 || block != nil) { // `Opts.new(0)`, `Opts.new { |h, k| ... }`: Hash's own new builds the embedded one, default and all
+	if sup := cls.Super; cls.hashBase && !cls.family && (sup.RubyName == "Hash" || sup.RubyName == "Array" && block != nil) && len(exprs) == 0 && (len(args) > 0 || block != nil) { // `Opts.new(0)`, `Opts.new { |h, k| ... }`, `List.new(3) { |i| ... }`: the base's own new builds the embedded one, default and all
 		if t := f.goTypeNewType(n, cls, expected); allAny(t.Args) {
 			tmp := f.newTmp()
 			f.define(goExpr(tmp), callOf(goExpr(cls.ctorName()+anyArgs(len(t.Args)))))
-			name, base := "Hash", TClass{C: sup, Args: anyTypes(len(sup.TypeParams))}
+			name, base := sup.RubyName, TClass{C: sup, Args: anyTypes(len(sup.TypeParams))}
 			call := &parser.CallNode{Location: n.GetLocation(), Receiver: &parser.ConstantPathNode{Location: n.GetLocation(), Name: &name}, Name: "new", Arguments: &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: args}, Block: block}
 			f.exprStmt(goCall("rbMoveInto", "", embeddedSuper(cls, goExpr(tmp)), f.coerce(n, f.genExpr(call, base), base)))
 			return expr{x: goExpr(tmp), typ: t}

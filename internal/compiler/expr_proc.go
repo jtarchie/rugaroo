@@ -19,7 +19,7 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 	saved := f.lambdaClosure
 	f.lambdaClosure = f.closures + 1
 	defer func() { f.lambdaClosure = saved }()
-	if f.c.reboundProcs[block] {
+	if _, sig := expected.(TFunc); f.c.reboundProcs[block] && (f.lenient() || !sig) {
 		b, _ := block.(*parser.BlockNode)
 		if l, ok := block.(*parser.LambdaNode); ok {
 			b = lambdaBlock(l)
@@ -641,6 +641,31 @@ func (f *fctx) gemStringEval(n *parser.CallNode, recv expr) expr {
 	}
 	msg := fmt.Sprintf("rugaroo: %s of a String at run time is not supported (%s:%d)", n.Name, f.f.Name, f.f.line(n.Location.StartOffset))
 	return expr{x: goCall("panic", "", goCall("rbNoStringEval", "", strLit(msg))), typ: TVoid{}, stmt: true, noreturn: true}
+}
+
+// memoOfMissing reports a gem's `class << self; self; end.class_eval do ... define_method(name) ... end` in a method the
+// class's method_missing calls (builder's cache_method_call): it only makes the missed name a method, and without it the
+// next call reaches method_missing again and gets the same answer (decisions 324, 664).
+func (f *fctx) memoOfMissing(n *parser.CallNode) bool {
+	if n.Name != "class_eval" || !f.lenient() || f.m == nil || f.owner == nil || n.Arguments != nil {
+		return false
+	}
+	sc, ok := n.Receiver.(*parser.SingletonClassNode)
+	if !ok || !isSelf(sc.Expression) || !isSelf(soleStmt(sc.Body)) {
+		return false
+	}
+	blk, ok := n.Block.(*parser.BlockNode)
+	mm := f.owner.lookup("method_missing")
+	if !ok || mm == nil || mm.M.Node == nil {
+		return false
+	}
+	calls := func(body parser.Node, name string) bool {
+		return anyNode(body, func(x parser.Node) bool {
+			c, ok := x.(*parser.CallNode)
+			return ok && c.Name == name && c.Receiver == nil
+		})
+	}
+	return calls(blk.Body, "define_method") && calls(mm.M.Node.Body, f.m.Name)
 }
 
 // bootSources are the Strings boot saw n, a class_eval of a computed source, compile on named modules of the program

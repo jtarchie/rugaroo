@@ -38,3 +38,16 @@ class TracedCaskLoader
     instance_eval(File.read(@path), @path)
   end
 end
+
+# A class_eval of a string while the program runs, on a module the source names, as BinData defines an integer class the
+# first time it is asked for (decision 664).
+module TracedBits
+  def self.make(bits)
+    TracedBits.module_eval <<-END, __FILE__, __LINE__ + 1
+      class Int#{bits}
+        def size = #{bits} / 8
+      end
+    END
+    const_get("Int#{bits}")
+  end
+end

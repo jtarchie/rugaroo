@@ -204,7 +204,7 @@ class Time < Object
   def utc? = %x{ Boolean(self.utc) }
 
   # MRI converts the receiver in place.
-  #: () -> Time
+  #: () -> self
   def utc = %x{
     if self.utc {
       return self
@@ -214,10 +214,10 @@ class Time < Object
     return self
   }
 
-  #: () -> Time
+  #: () -> self
   def gmtime = utc
 
-  #: (?untyped) -> Time
+  #: (?untyped) -> self
   def localtime(off = nil) = %x{
     loc, utc := rbTimeZoneArg(off, time.Local)
     if utc && bool(self.utc) || !utc && !bool(self.utc) && loc == time.Local && self.t.Location() == time.Local {

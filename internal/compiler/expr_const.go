@@ -649,6 +649,10 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 	if k := f.c.globals[n.Name]; k != nil { // the program's own (decision 361)
 		return expr{x: goExpr(k.GoName), typ: f.c.constType(k)}
 	}
+	if f.lenient() { // MRI's nil (builder's `elsif $KCODE == 'UTF8'`, a global of Ruby 1.8)
+		f.warn(n, "global variable %s is never assigned: it is nil", n.Name)
+		return expr{x: leaf("nil"), typ: TNil{}}
+	}
 	f.errorf(n, "global variable %s is never assigned; rugaroo knows $0, $PROGRAM_NAME, $$, $!, $stdin, $stdout, $stderr, $VERBOSE, $/, $? and the program's own assigned globals (decisions 61, 361)", n.Name)
 	return expr{}
 }

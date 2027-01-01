@@ -737,4 +737,43 @@ module CoreSubclassTests
       assert_equal ["CoreSubclassTests::Pt3", "CoreSubclassTests::RestShown", "NilClass"], [first, a.kind, b.kind]
     end
   end
+
+  class Squares < Array
+    def total = sum
+  end
+
+  class Stamped < Time
+    attr_reader :tag
+
+    def mark(tag)
+      localtime(3600)
+      @tag = tag
+      self
+    end
+  end
+
+  class HeldClassTest < Minitest::Test
+    def one(k) = k.at(5)
+
+    def zoned(k) = k.at(1.5, in: "+05:00").hour
+
+    def test_an_array_subclass_takes_a_size_and_a_block
+      l = Squares.new(3) { |i| i * i }
+      assert_equal [[0, 1, 4], 5, Squares], [l.to_a, l.total, l.class]
+      assert_equal %w[A A], Squares.new(2) { "a" }.map(&:upcase)
+      assert_empty Squares.new(0) { |i| i }
+    end
+
+    def test_a_held_class_makes_its_own_time
+      assert_equal [Time, Stamped], [one(Time).class, one(Stamped).class]
+      assert_equal [5, 5], [zoned(Time), zoned(Stamped)]
+    end
+
+    def test_utc_and_localtime_answer_the_object
+      t = Stamped.at(0)
+      assert_equal [Stamped, Stamped, Stamped], [t.utc.class, t.localtime.class, t.gmtime.class]
+      assert_same t, t.utc
+      assert_equal [:x, 3600], [t.mark(:x).tag, t.utc_offset]
+    end
+  end
 end
