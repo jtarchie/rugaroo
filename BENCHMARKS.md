@@ -1,5 +1,49 @@
 # Benchmarks
 
+## 2027-01-01
+
+Every workload at commit 51da4275, MRI 4.0.10, Go 1.27.5, median of 9 runs on an otherwise idle machine. Every column, MRI's too, is
+about 2.2x faster than in the 2026-11-22 table below, so compare ratios across the two, not seconds. spinel and Crystal were not
+installed, so their columns are only in the older table. kramdown runs under `bundle exec`: outside it the program picks up the
+machine's rouge 5.1.0, which rugaroo does not compile (decision 145).
+
+| workload | MRI | MRI+YJIT | rugaroo | Go |
+|---|---:|---:|---:|---:|
+| array | 0.068s | 0.060s | 0.009s | 0.006s |
+| bignum | 0.11s | 0.11s | 0.028s | 0.020s |
+| binary_trees | 0.035s | 0.029s | 0.004s | 0.004s |
+| blocks | 0.15s | 0.14s | 0.015s | 0.006s |
+| collections | 0.23s | 0.22s | 0.049s | 0.033s |
+| exceptions | 0.11s | 0.10s | 0.065s | 0.008s |
+| fib | 0.12s | 0.042s | 0.008s | 0.008s |
+| fiber | 0.10s | 0.10s | 0.034s | - |
+| format | 0.19s | 0.18s | 0.051s | 0.048s |
+| hash | 0.050s | 0.042s | 0.005s | 0.005s |
+| json | 0.057s | 0.059s | 0.044s | 0.11s |
+| kramdown (in the bundle) | 0.24s | 0.27s | 0.16s | - |
+| liquid | 0.16s | 0.13s | 0.081s | - |
+| math | 0.038s | 0.033s | 0.004s | 0.004s |
+| mutex | 0.15s | 0.11s | 0.16s | - |
+| objects | 0.11s | 0.076s | 0.011s | 0.006s |
+| pairing_heap | 0.29s | 0.15s | 0.039s | 0.016s |
+| queue | 0.14s | 0.13s | 0.071s | - |
+| rand_threads | 0.11s | 0.089s | 0.005s | - |
+| regexp | 0.31s | 0.30s | 0.081s | 0.13s |
+| splay | 0.094s | 0.050s | 0.007s | 0.006s |
+| strings | 0.047s | 0.047s | 0.007s | 0.008s |
+| thread_churn | 0.30s | 0.30s | 0.021s | - |
+| threads | 0.24s | 0.24s | 0.007s | - |
+| total (rows each one ran) | 3.45s | 3.01s | 0.97s | 0.42s |
+| vs MRI on those rows | 1.0x | 1.2x | 3.6x | 4.8x |
+
+- **Against MRI:** 3.6x over all 24 workloads (3.8x on 2026-11-29) and 3.6x over the older table's 18 rows (3.7x). Without kramdown it is 4.0x.
+- **Against rugaroo before its gem-typing work** (commit 66601e72, timed in the same session, 23 rows): 0.81s against 0.86s, and the
+  difference is `mutex` and `queue`, which vary from run to run; without `mutex` it is 0.65s against 0.66s. That work was for typing, and it did not change these rows.
+- **Slower than MRI:** `mutex`, 0.16s against 0.15s.
+- **Lost ground against MRI since 2026-11-22:** `exceptions`, 2.5x then and 1.7x now. The build from before the gem work has the same time.
+
+## 2026-11-22, with spinel and Crystal
+
 Wall-clock times for the workloads in [`benchmarks/`](benchmarks/), measured
 on one Apple-silicon machine (MRI 4.0.9, Crystal 1.22.1, Go 1.27.4, spinel `14f3ade5`) on 2026-11-22, at commit 84f7e1d0 (decisions 469-489). Each cell is the median of 9 runs.
 To reproduce:
@@ -234,6 +278,89 @@ rugaroo with `--nil-check=runtime` (decision 393, below; 47 of them also built b
 | bm_wordfreq | 0.057s | 0.058s | 0.008s | 0.005s |
 | total (rows run on 2026-11-22) | 109.28s | 84.17s | 5.32s | 5.76s |
 | vs MRI | 1.0x | 1.3x | 19.7x | 19.0x |
+
+Re-measured on 2027-01-01 at commit 51da4275 (MRI 4.0.10; no spinel build, so no spinel column; the machine is about 2.2x faster than above in every
+column), every program under `--nil-check=runtime`, median of 5: rugaroo builds 72 of the 73 timed (`bm_fannkuch` left out again) and is 17.8x MRI
+on them; on the 67 rows of the total above it is 18.6x (19.7x then). `bm_tree_walker_frames` also needs `--union-check=runtime`, which this run
+did not pass. `bm_throw` is the row that got worse, 29x MRI then and 7.5x now: since decision 610 a number known only at run time is no longer cut to an Integer.
+
+| workload | MRI | MRI+YJIT | rugaroo |
+|---|---:|---:|---:|
+| bm_ackermann | 0.23s | 0.054s | 0.030s |
+| bm_ao_render | 1.10s | 0.51s | 0.048s |
+| bm_attr_accessor | 0.88s | 0.88s | 0.027s |
+| bm_bigint_fib | 0.023s | 0.023s | 0.003s |
+| bm_binary_trees | 0.035s | 0.028s | 0.004s |
+| bm_csv_build | 0.71s | 0.61s | 0.091s |
+| bm_csv_process | 0.31s | 0.27s | 0.075s |
+| bm_fasta | 0.025s | 0.026s | 0.003s |
+| bm_fib | 0.28s | 0.068s | 0.016s |
+| bm_gcbench | 1.31s | 0.62s | 0.11s |
+| bm_getivar | 0.080s | 0.081s | 0.006s |
+| bm_getivar_module | 0.59s | 0.59s | 0.027s |
+| bm_handle_read_loop | 1.23s | 0.74s | 0.033s |
+| bm_handle_readonly_param | 1.15s | 0.57s | 0.024s |
+| bm_hash_delete | 0.98s | 0.81s | 0.41s |
+| bm_histogram | 8.74s | 8.68s | 0.28s |
+| bm_huffman | 0.047s | 0.048s | 0.008s |
+| bm_inline | 0.80s | 0.59s | 0.043s |
+| bm_io_wordcount | 0.051s | 0.049s | 0.015s |
+| bm_jekyll_lite | 0.024s | 0.024s | 0.003s |
+| bm_json_parse | 0.16s | 0.12s | 0.017s |
+| bm_keyword_args | 0.12s | 0.11s | 0.004s |
+| bm_life | 0.37s | 0.18s | 0.021s |
+| bm_linked_list | 0.15s | 0.12s | 0.015s |
+| bm_loops_times | 0.49s | 0.16s | 0.017s |
+| bm_mandel_term | 0.032s | 0.028s | 0.004s |
+| bm_matmul | 0.18s | 0.18s | 0.009s |
+| bm_micro_lisp | 0.024s | 0.029s | 0.003s |
+| bm_nbody | 0.027s | 0.029s | 0.003s |
+| bm_nested_loop | 0.31s | 0.31s | 0.008s |
+| bm_nil_recv_loop | 0.62s | 0.13s | 0.039s |
+| bm_nqueens | 0.13s | 0.13s | 0.012s |
+| bm_object_new | 0.074s | 0.072s | 0.004s |
+| bm_object_new_init | 0.11s | 0.082s | 0.004s |
+| bm_object_new_no_escape | 0.13s | 0.075s | 0.004s |
+| bm_partial_sums | 0.55s | 0.55s | 0.030s |
+| bm_pidigits | 0.024s | 0.024s | 0.003s |
+| bm_point_in_polygon | 0.46s | 0.16s | 0.035s |
+| bm_poly_cells | 0.023s | 0.024s | 0.003s |
+| bm_range_each | 10.55s | 6.65s | 0.31s |
+| bm_rbs_items | 0.11s | 0.10s | 0.006s |
+| bm_rbs_items_control | 0.10s | 0.10s | 0.005s |
+| bm_rbtree | 0.22s | 0.077s | 0.009s |
+| bm_reader_index | 5.46s | 5.41s | 0.15s |
+| bm_ruby_xor | 0.71s | 0.16s | 0.035s |
+| bm_send_bmethod | 0.12s | 0.12s | 0.004s |
+| bm_send_cfunc_block | 0.50s | 0.52s | 0.015s |
+| bm_send_rubyfunc_block | 0.86s | 0.51s | 0.035s |
+| bm_setivar | 0.14s | 0.14s | 0.009s |
+| bm_setivar_object | 0.14s | 0.14s | 0.009s |
+| bm_setivar_young | 0.14s | 0.14s | 0.009s |
+| bm_sieve | 0.31s | 0.31s | 0.015s |
+| bm_sinatra_mini | 0.024s | 0.024s | 0.003s |
+| bm_so_lists | 0.18s | 0.11s | 0.034s |
+| bm_so_mandelbrot | 0.65s | 0.65s | 0.020s |
+| bm_sort_by | 0.029s | 0.029s | 0.007s |
+| bm_spectral_norm | 0.047s | 0.037s | 0.004s |
+| bm_splay | 0.092s | 0.049s | 0.006s |
+| bm_stark_field | 0.51s | 0.39s | 0.055s |
+| bm_str_concat | 0.024s | 0.024s | 0.003s |
+| bm_str_readonly_param | 0.024s | 0.024s | 0.006s |
+| bm_structaref | 0.11s | 0.11s | 0.006s |
+| bm_structaset | 0.23s | 0.23s | 0.009s |
+| bm_sudoku | 0.074s | 0.046s | 0.006s |
+| bm_tak | 0.25s | 0.065s | 0.014s |
+| bm_tarai | 0.20s | 0.058s | 0.013s |
+| bm_template | 0.36s | 0.27s | 0.015s |
+| bm_template_render | 0.54s | 0.43s | 0.074s |
+| bm_threaded_render | 2.48s | 2.17s | 0.29s |
+| bm_throw | 0.12s | 0.10s | 0.016s |
+| bm_tree_walker | 0.89s | 0.20s | 0.040s |
+| bm_tree_walker_frames | 0.17s | 0.057s | - |
+| bm_wordfreq | 0.025s | 0.025s | 0.003s |
+| total (rows run) | 48.93s | 37.27s | 2.73s |
+| vs MRI | 1.0x | 1.3x | 17.8x |
 
 The 2026-10-27 run (spinel `baea3e28`, after decision 402), for comparison:
 rugaroo built 65 of the 73 unmodified: 47 by default, 18 more with
