@@ -172,6 +172,7 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 			c.emitForwarders(cls)
 		}
 	}
+	c.noteForward(reached)
 	c.emitDynamic(reached, selected)
 	c.emitSends(reached)
 	c.emitUnions(reached) // a helper is a function like any other: emitted once kept code names it (decision 432)
@@ -182,11 +183,12 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 	if c.procsOut && len(c.keptProcs()) != c.procsAt || c.strLitsOut && len(c.keptStrLits()) != c.strLitsAt { // what the late tables reached adds to them
 		return nil, errPruneIncomplete
 	}
-	if c.tablesOut && (c.tableInputs() != c.tablesAt || stale) {
+	if c.tablesOut && (c.tableInputs() != c.tablesAt || stale) || c.sendFwdStale(reached) {
 		return nil, errPruneIncomplete
 	}
 	if c.out.Len() == 0 {
 		switch {
+		case c.forwardBatch(reached): // a method_missing's own name, sent on: what it reaches is more of the program
 		case !c.tablesOut:
 			c.tablesOut = true
 			c.prepareMarshal() // first: its types note boxes and tuples the tables list
@@ -211,6 +213,8 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 			c.strLitsOut = true
 			c.emitStringLits()
 			c.strLitsAt = len(c.keptStrLits())
+		case !c.sendFwd.out: // after what may still reach a dispatcher: each one kept is a name it may be given
+			c.emitSendFwd(reached)
 		case c.env.DynCount && !c.dynHitsOut: // RUGAROO_DYN_COUNT: after every body, so every site has its id
 			c.dynHitsOut = true
 			c.emitDynHits()

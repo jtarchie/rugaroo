@@ -73,3 +73,31 @@ func TestUntypedEachCharStringArm(t *testing.T) {
 		}
 	}
 }
+
+// A gem's method_missing that sends its own name on asks for the dispatchers of the names the program calls, not for every method (decision 509): one
+// it makes up itself (another name given to super), or a name only the run knows sent to the proxy, keeps the every-name switch.
+func TestMissingNameForwarded(t *testing.T) {
+	t.Parallel()
+	gem := "class Px < BasicObject\n  def initialize(o)\n    @o = o\n  end\n  def method_missing(name, *args, &blk)\n    @o.send(name, *args, &blk)\n  end\nend\n"
+	user := "require \"px\"\nclass Bag\n  def size = 2\n  def never_called = 3\nend\n#: (untyped) -> untyped\ndef un(x) = x\np Px.new(un(Bag.new)).size\n"
+	renamed := "class Py < Px\n  def method_missing(name, *args)\n    super(:\"#{name}d\", *args)\n  end\nend\n"
+	for _, c := range []struct {
+		name, gem, user string
+		every           bool
+	}{
+		{"own name", gem, user, false},
+		{"renamed by super", gem + renamed, user + "p Py.new(un(Bag.new)).size rescue p 1\n", true},
+		{"computed name on the proxy", gem, user + "p Px.new(un(Bag.new)).__send__(ARGV.fetch(0, \"size\"))\n", true},
+	} {
+		out, err := compileGemApp(t, map[string]string{"px.rb": c.gem}, c.user)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := strings.Contains(out, "func rbSendByName("); got != c.every {
+			t.Errorf("%s: every-name switch %v, want %v", c.name, got, c.every)
+		}
+		if !c.every && strings.Contains(out, "DynNeverCalled(") {
+			t.Errorf("%s: a method nothing calls has a dispatcher", c.name)
+		}
+	}
+}

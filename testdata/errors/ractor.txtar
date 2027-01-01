@@ -26,3 +26,16 @@ Ractor.new
 -- name_with_positional.rb --
 # error: main.rb:2: Ractor.new: name: together with positional arguments is not supported
 Ractor.new(1, name: "w") { |x| x }
+-- shareable_type.rb --
+# error: main.rb:3: undefined method zap for Array[Integer]
+LIST = Ractor.make_shareable([1, 2])
+LIST.zap
+-- clock_unit_int.rb --
+# error: main.rb:2: undefined method nan? for Integer
+Process.clock_gettime(Process::CLOCK_MONOTONIC, :millisecond).nan?
+-- clock_unit_float.rb --
+# error: main.rb:2: undefined method pow for Float
+Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond).pow(2, 3)
+-- unpack1_digits.rb --
+# error: main.rb:2: undefined method zap for String
+"ab".unpack1("H*").zap

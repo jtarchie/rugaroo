@@ -101,6 +101,18 @@ module Process
   #: (Integer, Symbol) -> untyped
   def self.__clock_gettime_2(id, unit) = %x{ return rbClockGettimeUnit(int(id), string(unit)) }
 
+  # The same for a literal unit, which decides the class (literalTwin); a nil unit is :float_second.
+  #: (Integer, Symbol) -> Integer
+  def self.__clock_gettime_int(id, unit) = %x{ return rbClockGettimeUnit(int(id), string(unit)).(Integer) }
+
+  #: (Integer, Symbol?) -> Float
+  def self.__clock_gettime_float(id, unit) = %x{
+    if unit == nil {
+      return rbClockGettime(int(id))
+    }
+    return rbClockGettimeUnit(int(id), string(*unit)).(Float)
+  }
+
   #: () -> Integer
   def self.pid = %x{ Integer(os.Getpid()) }
 

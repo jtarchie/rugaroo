@@ -249,6 +249,34 @@ module RactorTests
       assert a[1].frozen?
       assert a[1][:k].frozen?
     end
+
+    LIMITS = Ractor.make_shareable([[1, 2], [3]])
+    NAMED = Ractor.make_shareable({ low: 1, high: 5 })
+
+    class Shared
+      attr_accessor :x #: Integer
+
+      #: (Integer) -> void
+      def initialize(x)
+        @x = x
+      end
+    end
+
+    # its answer has the argument's type: a block over it, and its elements' own methods, are direct calls
+    def test_make_shareable_keeps_the_type
+      assert_equal [1, 3], LIMITS.map(&:first)
+      assert_equal [true, true], [LIMITS.frozen?, LIMITS.all?(&:frozen?)]
+      assert_equal 6, NAMED.fetch(:high) + NAMED.fetch(:low)
+      assert_raises(FrozenError) { NAMED[:mid] = 3 }
+      assert_equal 6, Ractor.make_shareable(5) + 1
+      assert_nil Ractor.make_shareable(nil)
+      s = Ractor.make_shareable(Shared.new(3))
+      assert_equal 4, s.x + 1
+      assert_raises(FrozenError) { s.x = 4 }
+      word = "ab" + "c"
+      assert_same word, Ractor.make_shareable(word)
+      assert word.frozen?
+    end
   end
 
   # A copy of either would share a live lock.

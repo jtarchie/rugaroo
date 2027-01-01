@@ -132,12 +132,18 @@ class Ractor < Object
   # Deep-freezes obj and answers it, as MRI does for the Arrays, Hashes and Strings a parser table holds (racc's
   # generated parsers: `Ractor.make_shareable(Racc_arg) if defined?(Ractor)`). ponytail: MRI also freezes an object's
   # ivars and raises for an unshareable Proc; a frozen value is already shared as is (see Ractor::Port).
-  #: (untyped, ?copy: bool) -> untyped
-  # @dynamic
+  #: [T] (T, ?copy: bool) -> T
   def self.make_shareable(obj, copy: false)
+    __share(obj)
+    obj
+  end
+
+  #: (untyped) -> void
+  # @dynamic
+  def self.__share(obj)
     case obj
-    when Array then obj.each { |e| make_shareable(e) }
-    when Hash then obj.each { |k, v| make_shareable(k); make_shareable(v) }
+    when Array then obj.each { |e| __share(e) }
+    when Hash then obj.each { |k, v| __share(k); __share(v) }
     end
     obj.freeze
   end
