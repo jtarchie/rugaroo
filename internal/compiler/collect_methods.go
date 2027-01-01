@@ -413,10 +413,18 @@ func blocklessGuard(n *parser.DefNode) parser.Node {
 // blockGuard is x in a def whose first statement is `return x unless block_given?`: what a call without a block answers. named: `unless blk` for the def's own &blk is one too.
 func blockGuard(n *parser.DefNode, named bool) parser.Node {
 	body, ok := n.Body.(*parser.StatementsNode)
+	if b, rescues := n.Body.(*parser.BeginNode); rescues { // a def with a rescue or ensure
+		body, ok = b.Statements, b.Statements != nil
+	}
 	if !ok || len(body.Body) < 2 {
 		return nil
 	}
 	u, ok := body.Body[0].(*parser.UnlessNode)
+	if i, isIf := body.Body[0].(*parser.IfNode); isIf && i.Subsequent == nil { // `if !block_given?`
+		if not, isNot := unparen(i.Predicate).(*parser.CallNode); isNot && not.Name == "!" && not.Receiver != nil {
+			u, ok = &parser.UnlessNode{Predicate: unparen(not.Receiver), Statements: i.Statements, Location: i.Location}, true
+		}
+	}
 	if !ok || u.ElseClause != nil {
 		return nil
 	}

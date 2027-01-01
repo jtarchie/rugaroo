@@ -1143,7 +1143,7 @@ func (f *fctx) coreEachWanted(m *Method, t tail) bool {
 // so the T? is what the def's other returns answer (`return enum_for(:m) unless block_given?`; decision 668).
 func (f *fctx) eachUnread(t tail) bool {
 	ends := t.kind == tailReturn || t.kind == tailAssign && f.begins > 0 && t.target == f.retVar // or the body of a def with a rescue or ensure
-	return ends && isOpt(t.typ) && f.closures == 0 && f.m != nil && f.m.inferRet && !f.lenient() && !f.c.callValueUsed(f.m.Name, false)
+	return ends && (holdsNil(t.typ)) && f.closures == 0 && f.m != nil && f.m.inferRet && !f.lenient() && !f.c.callValueUsed(f.m.Name, false)
 }
 
 // genIterCall emits `for ... range recv.Each(...) { body }` for iterator

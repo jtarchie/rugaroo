@@ -706,7 +706,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 		f.exprStmt(nodeOf(e))
 		return
 	}
-	if _, void := e.typ.(TVoid); void && t.kind != tailNone && t.typ != nil && (isAny(t.typ) || isOpt(t.typ)) {
+	if _, void := e.typ.(TVoid); void && t.kind != tailNone && t.typ != nil && (isAny(t.typ) || holdsNil(t.typ)) {
 		// a void call where an untyped or optional value is wanted (`tap { work }`, `yield if c` last in a method answering
 		// bool?) runs as a statement and yields nil (decision 364)
 		f.emitExprStmt(n, e)
