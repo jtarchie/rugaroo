@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"hash/fnv"
 	"regexp"
 	"slices"
 	"strconv"
@@ -712,17 +713,36 @@ func (f *fctx) symbolToProc(n *parser.CallNode, expected Type) (expr, bool) {
 	if !ok || n.Name != "to_proc" || n.Arguments != nil || n.Block != nil {
 		return expr{}, false
 	}
+	name := sym.Unescaped.Value
 	ft, ok := stripOpt(expected).(TFunc)
 	switch {
-	case ok && ft.Proc && untypedRest(ft.Params, ft.Rest):
-		// a gem's untyped Proc (decision 244): the first argument receives the name, dispatched at run time
-		return expr{x: goCall("Ref", "", goExpr(f.symbolProcAny(sym.Unescaped.Value))), typ: ft}, true
+	case ok && ft.Proc && untypedRest(ft.Params, ft.Rest): // a gem's untyped Proc (decision 244)
+		return expr{x: f.symbolProc(name), typ: ft}, true
 	case ok && ft.Proc:
 		return f.genLambda(n, &parser.BlockArgumentNode{Location: n.Location, Expression: sym}, nil, ft), true
-	case f.lenient(): // nothing says what it is given (Roda's `@opt_json_serializer || :to_json.to_proc`)
-		return expr{x: goCall("Ref", "", goExpr(f.symbolProcAny(sym.Unescaped.Value))), typ: TFunc{Params: []Type{TAny{}}, Ret: TAny{}, Proc: true, Rest: true}}, true
 	}
-	return expr{}, false
+	// nothing says what it is given (Roda's `@opt_json_serializer || :to_json.to_proc`, `up = :upcase.to_proc`)
+	t := TFunc{Params: []Type{TAny{}}, Ret: TAny{}, Proc: true, Rest: true}
+	if !f.lenient() {
+		t.Src = lambdaSrc(f.f.posKey(n.Location.StartOffset))
+		f.noteProcLit(n, t)
+		f.c.procLits[t.Src] = procLit{lambda: true, params: []procParam{{kind: "req", required: true}, {kind: "rest"}}}
+	}
+	return expr{x: f.symbolProc(name), typ: t}, true
+}
+
+// symbolProc is the Proc of symbolProcAny: in user code one per name, as Ruby keeps (`:x.to_proc == :x.to_proc`), made at
+// its first use, as an initializer naming the dispatcher could reach itself.
+func (f *fctx) symbolProc(name string) ast.Expr {
+	fn := goExpr(f.symbolProcAny(name))
+	if f.lenient() {
+		return goCall("Ref", "", fn)
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(name)) // a hash.Hash never fails
+	v := fmt.Sprintf("rbSymProc_%016x", h.Sum64())
+	f.c.addPkgVar("var " + v + " atomic.Pointer[func(...any) any]")
+	return goCall("rbSymProc", "", goExpr("&"+v), fn)
 }
 
 // isRegexpConst is `Regexp` or `::Regexp` (Homebrew's `::Regexp.last_match(1)`).

@@ -4277,6 +4277,48 @@ module ArrayTests
   end
   PairStruct = Struct.new(:v)
 
+  # A mixed Array given to a method, or kept by an object, is looped over there (decision 656).
+  class PairLoopedElsewhereTest < Minitest::Test
+    class Table
+      def initialize(rows) = @rows = rows
+
+      def show
+        out = []
+        @rows.each_with_index { |r, i| out << [i, r] }
+        @rows.reverse_each { |r| out << r }
+        @rows.each_slice(2) { |r| out << r }
+        out
+      end
+    end
+
+    def sizes(rows)
+      out = []
+      rows.each { |r| out << r.size }
+      out
+    end
+
+    def each_of(rows) = rows.each { |r| r.to_s }
+    def names(rows) = rows.each_with_object([]) { |r, acc| acc << r.to_s }
+
+    def test_parameter
+      assert_equal [0, 1], sizes([[], [1]])
+      assert_equal [0, 2, 1], sizes([[], [1, "a"], ["b"]])
+      assert_equal ["1", "z"], names([1, "z"])
+    end
+
+    def test_same_array
+      x = [1, "a"]
+      y = each_of(x)
+      assert y.equal?(x)
+      y << 3
+      assert_equal [1, "a", 3], x
+    end
+
+    def test_ivar
+      assert_equal "[[0, 1], [1, \"a\"], [2, :b], :b, \"a\", 1, [1, \"a\"], [:b]]", Table.new([1, "a", :b]).show.inspect
+    end
+  end
+
   # What a method does to the mixed Array it is given is done to the caller's Array (decision 656).
   class PairChangedElsewhereTest < Minitest::Test
     def set(r) = (r[1] = [])

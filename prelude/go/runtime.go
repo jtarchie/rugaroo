@@ -2730,3 +2730,11 @@ var rbMtTraceDepth atomic.Int64
 // rbErrinfoSwap makes p the thread's $! and answers the one before, for what has a $! of its own (a Fiber). main sets it
 // in a program that reads $! outside a rescue clause (decision 103): naming Thread here would keep it in every other.
 var rbErrinfoSwap func(p *any) *any
+
+// rbSymProc is the one Proc of a Symbol, f, kept in p from its first use on.
+func rbSymProc(p *atomic.Pointer[func(...any) any], f func(...any) any) *func(...any) any {
+	if p.Load() == nil {
+		p.CompareAndSwap(nil, &f)
+	}
+	return p.Load()
+}

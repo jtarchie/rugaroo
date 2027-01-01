@@ -1337,6 +1337,11 @@ module InferTests
       e = assert_raises(ArgumentError) { "a" < odd[2] }
       assert_equal "comparison of String with 3 failed", e.message
       assert_equal true, 2.5 < odd[2]
+      assert_equal "comparison of String with 3 failed", assert_raises(ArgumentError) { "a".between?(odd[2], "b") }.message
+      assert_equal "comparison of Integer with String failed", assert_raises(ArgumentError) { 1.clamp(odd[1], odd[1]) }.message
+      assert_equal "comparison of Integer with String failed", assert_raises(ArgumentError) { odd[2].between?("a", "b") }.message
+      assert_equal "comparison of String with 1 failed", assert_raises(ArgumentError) { odd[1].clamp(1, 2) }.message
+      assert_equal [true, 3], ["a".between?("a", odd[1]), 5.clamp(1, odd[2])]
     end
 
     # What zip pairs is a nilable untyped value: a Float in one is not cut to an Integer.
