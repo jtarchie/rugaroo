@@ -46,6 +46,37 @@ class SolveForward
     @buffer.slice(1, 3)
   end
 
+  # A callback: its name is known only at run time, so nothing seems to call it.
+  def on_word(word)
+    return :other unless own?(word)
+
+    :own
+  end
+
+  def notify(callback, word) = public_send(callback, word)
+
+  # The same through a module's method that the class overrides with a default.
+  module Matching
+    def on_mark(mark)
+      return :other unless mine?(mark)
+
+      :mine
+    end
+
+    def mine?(_mark)
+      raise NotImplementedError
+    end
+  end
+
+  class Matcher
+    include Matching
+
+    def mine?(mark = self) = mark.is_a?(Matcher)
+    def notify(callback, mark) = public_send(callback, mark)
+  end
+
+  def own?(obj = self) = obj.is_a?(SolveForward)
+
   # Nothing calls it.
   def tokenize(buffer)
     [parse(buffer), @stack]
