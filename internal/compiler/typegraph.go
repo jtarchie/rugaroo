@@ -1445,6 +1445,7 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	if t, ok := g.safeNav(m, n, recv, args); ok {
 		return t
 	}
+	recv = g.numbersRecv(m, n, recv)
 	g.flowThrow(n, args)
 	if n.Receiver == nil {
 		if d := g.c.topDefs[n.Name]; d != nil && (m.Owner == nil || m.Owner.lookup(n.Name) == nil) { // a top-level def is a private method of every object
@@ -1838,6 +1839,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 				return TAny{}
 			}
 		}
+		bt = g.foldReturn(n, e.M.Block, bt, env, func() Type { return g.block(m, b, e.M.Block, benv) })
 		if e.M.Block.Ret != nil && bt != nil {
 			unify(e.M.Block.Ret, bt, env)
 		}
@@ -2397,8 +2399,21 @@ func (g *typeGraph) indexUpdate(m *Method, recvN parser.Node, an *parser.Argumen
 	loc := val.GetLocation()
 	cur := g.send(m, &parser.CallNode{Location: loc, Name: "[]"}, recv, args)
 	res := g.combine(m, loc, cur, op, g.eval(m, val))
-	g.send(m, &parser.CallNode{Location: loc, Name: "[]="}, recv, append(slices.Clone(args), res))
+	set := &parser.CallNode{Location: loc, Name: "[]="}
+	if g.userCode(m) && op != "" && overValues(recv, res) {
+		set.Receiver = recvN // what the variable holds widens (overDefault)
+	}
+	g.send(m, set, recv, append(slices.Clone(args), res))
 	return res
+}
+
+// overValues reports Hash type t, whose values are typed, given one of type v, of another class.
+func overValues(t, v Type) bool {
+	h, ok := stripOpt(t).(TClass)
+	if !ok || h.C.RubyName != "Hash" || len(h.Args) != 2 || v == nil || isOpt(v) || isNil(v) || isVoid(v) || isUnknown(v) || holdsAny(v) || h.Args[1] == nil || isUnknown(h.Args[1]) || holdsAny(h.Args[1]) {
+		return false
+	}
+	return !fits(v, h.Args[1]) && (!isClass(h.Args[1], "Float") || !isClass(v, "Integer")) // an Integer among Floats is decision 652's
 }
 
 // combine is the value of `cur op= v`: the operator's result, or for `||=` and `&&=` either side.

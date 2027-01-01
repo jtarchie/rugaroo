@@ -260,7 +260,10 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 			if x, ok := f.encShowIn(part); ok && !f.f.isPrelude() {
 				part = x
 			}
+			outer := f.anyValue
+			f.anyValue = part
 			e := f.genExpr(part, nil)
+			f.anyValue = outer
 			if isNil(e.typ) && !parenNil(e.x) { // `"#{log_nil}"`: the Go call has no value, so it runs as a statement and the part is nil's
 				e = f.voidAsNil(e)
 			}

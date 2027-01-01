@@ -4376,3 +4376,69 @@ module DynamicTests
     end
   end
 end
+
+module DynamicTests
+  # An index whose class only the run knows: a Range takes a part, a number an element (decision 642).
+  class UntypedIndexTest < Minitest::Test
+    INDEXES = [1, (1..3), (0...2), (3..), (..1), (9..12), (-2..-1), (5..), (6..), (2..1), (nil..nil), (-9..2), 2.7, -1, 9, "a", nil].freeze
+
+    def answer
+      yield.inspect
+    rescue StandardError => e
+      e.class.name
+    end
+
+    def test_array
+      want = ["20", "[20, 30, 40]", "[10, 20]", "[40, 50]", "[10, 20]", "nil", "[40, 50]", "[]", "nil", "[]",
+              "[10, 20, 30, 40, 50]", "nil", "30", "50", "nil", "TypeError", "TypeError"]
+      xs = [10, 20, 30, 40, 50]
+      assert_equal(want, INDEXES.map { |i| answer { xs[i] } })
+      assert_equal(want, INDEXES.map { |i| answer { xs.slice(i) } })
+      assert_equal(want, INDEXES.map { |i| answer { xs.dup.slice!(i) } })
+      assert_equal "[20, 30, 40]", "#{xs[INDEXES[1]]}"
+    end
+
+    def test_slice_bang_takes_it_out
+      xs = [10, 20, 30, 40, 50]
+      assert_equal [20, 30, 40], xs.slice!(INDEXES[1])
+      assert_equal [10, 50], xs
+      xs.freeze
+      assert_raises(FrozenError) { xs.slice!(INDEXES[1]) }
+      assert_raises(FrozenError) { xs.slice!(INDEXES[5]) }
+      assert_raises(FrozenError) { xs.slice!(INDEXES[0]) }
+    end
+
+    def test_values_at
+      xs = [10, 20, 30, 40, 50]
+      want = ["[20]", "[20, 30, 40]", "[10, 20]", "[40, 50]", "[10, 20]", "[nil, nil, nil, nil]", "[40, 50]", "[]", "[]", "[]",
+              "[10, 20, 30, 40, 50]", "RangeError", "[30]", "[50]", "[nil]", "TypeError", "TypeError"]
+      assert_equal(want, INDEXES.map { |i| answer { xs.values_at(i) } })
+      assert_equal "[10, 20, 30, 40, 20]", xs.values_at(0, INDEXES[1], INDEXES[0]).inspect
+      assert_equal "[40, 50, nil, nil]", xs.values_at(3..6).inspect
+    end
+
+    def test_string
+      s = "hello"
+      want = ['"e"', '"ell"', '"he"', '"lo"', '"he"', "nil", '"lo"', '""', "nil", '""', '"hello"', "nil", '"l"', '"o"',
+              "nil", "nil", "TypeError"]
+      assert_equal(want, INDEXES.map { |i| answer { s[i] } })
+      assert_equal(want, INDEXES.map { |i| answer { s.slice(i) } })
+      assert_equal(want, INDEXES.map { |i| answer { s.dup.slice!(i) } })
+    end
+
+    def test_untyped_elements
+      xs = [1, "a", nil]
+      r = INDEXES[2]
+      assert_equal '[1, "a"]', xs[r].inspect
+      assert_equal '"a"', xs[INDEXES[0]].inspect
+    end
+
+    def test_step_and_percent
+      r = INDEXES[1]
+      assert_equal [1, 3], r.step(2).to_a
+      assert_equal [1, 3], (r % 2).to_a
+      assert_equal 1, INDEXES[0] % 2
+      assert_equal [1, 3, 5], INDEXES[0].step(5, 2).to_a
+    end
+  end
+end

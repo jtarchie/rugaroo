@@ -175,6 +175,7 @@ type Ivar struct {
 	open    bool      // first assigned an unannotated `[]`/`{}` (refineIvars)
 	elems   [2][]Type // what the class's methods put in it
 	scratch bool      // a value-included gem module's: a local of each method (declareGemModuleIvars)
+	over    Type      // what an open Hash.new(default)'s values are, where a store gives one of another class (overDefault)
 	wide    Type      // the container type its stores of Integers among Floats need (decision 652)
 	held    Type      // the type of the parameter that changes it (decision 656)
 	joins   bool      // a user ivar declared by its first write, unannotated: later writes join in (joinIvar)

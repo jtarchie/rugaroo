@@ -98,6 +98,17 @@ func (f *fctx) paramlessBlockEnv(n parser.Node, m *Method, env map[string]Type) 
 	}
 }
 
+// defaultOfUnion binds the V of a `Hash.new(0)` expected to hold values of several classes before its default does: the
+// default is one of them (overDefault).
+func (f *fctx) defaultOfUnion(n parser.Node, m *Method, env map[string]Type) {
+	if m.Name != "new" || n != f.retHintNode || containerOf(m) != "Hash" {
+		return
+	}
+	if h, ok := stripOpt(f.retHint).(TClass); ok && len(h.Args) == 2 && isUnion(h.Args[1]) {
+		unify(m.Ret, h, env)
+	}
+}
+
 // bindTypeParams checks every type parameter of m is bound, first
 // unifying m's return type with the call's expected type, if any
 // (`SizedQueue.new(2) #: SizedQueue[Integer]`).
@@ -805,6 +816,9 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 	if r, ok := f.gemCallForm(n, e, recv, args, block); ok {
 		return r
 	}
+	if r, ok := f.indexAny(n, m, recv, args, block); ok {
+		return r
+	}
 	o := f.callTwin(n, e, recv, args, block)
 	if o == nil && (m.Name == "flatten" || m.Name == "flatten!") && !f.lenient() && f.f != nil && !f.f.isPrelude() && isClass(recv.typ, "Array") && holdsNilableArray(recv.typ) {
 		f.errorf(n, "%s of an Array whose Arrays may be nil (%s) is not supported: its answer has no type; annotate it `Array[untyped]`", m.Name, recv.typ)
@@ -836,6 +850,7 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 		defer func() { f.armBlock = saved }()
 	}
 	f.nilRecv = recv.typ
+	f.defaultOfUnion(n, m, env)
 	codes, restIdx := f.genArgs(n, m, env, args, nil)
 	f.outArgs(n, m, args, codes)
 	if m.Block != nil && m.Iterator && block == nil && !m.Block.Optional {
@@ -1675,10 +1690,67 @@ func (f *fctx) runTimeTwin(n parser.Node, e, count *entry, recv expr, args []par
 		arm(f.c.goTypeX(t), tw, expr{x: goExpr(x), typ: t})
 	}
 	first := subst(own.M.Params[0].Type, env)
-	arm(nil, own, expr{x: f.coerce(args[0], nodes[0].(*exprNode).e, first), typ: first}) //nolint:forcetypeassert // made above
+	given := nodes[0].(*exprNode).e //nolint:forcetypeassert // made above
+	if readsInt(own.M, own.M.Params[0].Type) {
+		given = expr{x: readInt(first, given.x), typ: first} // an index: a Float is cut (decision 610)
+	}
+	arm(nil, own, expr{x: f.coerce(args[0], given, first), typ: first})
 	f.indent--
 	f.closeBlock()
 	return expr{x: goExpr(res), typ: ret}, true
+}
+
+// indexAny is a program's `xs[i]`, `slice`, `slice!` or `values_at` on an Array with an index whose class only the run
+// knows: a Range there answers an Array, as in Ruby. An element's type would be wrong for that, so `xs[i]` is this only
+// where its value is untyped anyway: nothing reads it, an untyped slot takes it (`p xs[i]`), or the elements are
+// untyped (decision 642).
+func (f *fctx) indexAny(n parser.Node, m *Method, recv expr, args []parser.Node, block parser.Node) (expr, bool) {
+	rc, ok := recv.typ.(TClass)
+	if !ok || rc.C != f.c.classes["Array"] || block != nil || len(args) == 0 || f.f == nil || f.f.isPrelude() || f.lenient() || m.File == nil || !m.File.isPrelude() {
+		return expr{}, false
+	}
+	var to string
+	switch m.Name {
+	case "[]", "slice":
+		to = "__index_any"
+	case "slice!":
+		to = "__slice_any!"
+	case "values_at":
+		if slices.ContainsFunc(args, f.maybeRange) {
+			return f.callEntry(n, rc.C.lookup("__values_at_any"), recv, args, nil), true
+		}
+		return expr{}, false
+	default:
+		return expr{}, false
+	}
+	if len(args) != 1 || isSplat(args[0]) || n != f.anyValue && n != f.unreadCall && !isAny(rc.Args[0]) || !isAny(f.ownType(args[0])) || isNilLit(args[0]) {
+		return expr{}, false
+	}
+	return f.callEntry(n, rc.C.lookup(to), recv, args, nil), true
+}
+
+// maybeRange reports an argument that is a Range, or may be one: an untyped value, or a splat of them.
+func (f *fctx) maybeRange(a parser.Node) bool {
+	s, splat := a.(*parser.SplatNode)
+	if splat {
+		a = s.Expression
+	}
+	t := f.ownType(a)
+	if splat {
+		t = stripOpt(t)
+		if isClass(t, "Range") {
+			return false // its elements
+		}
+		c, ok := t.(TClass)
+		if !ok || len(c.Args) != 1 {
+			return isAny(t)
+		}
+		t = c.Args[0]
+	}
+	if u, ok := stripOpt(t).(TUnion); ok {
+		return slices.ContainsFunc(u.Members, func(m Type) bool { return isClass(m, "Range") })
+	}
+	return isAny(t) || isClass(stripOpt(t), "Range")
 }
 
 // sameResultTwins lists e's twins by the class of the first argument that take argc arguments and answer what e answers.

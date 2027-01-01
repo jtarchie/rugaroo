@@ -3567,3 +3567,68 @@ module HashTests
     end
   end
 end
+
+module HashTests
+  # Hash.new(0) given Floats holds them beside its Integers, and a missing key still reads 0 (decisions 344, 652).
+  class IntegerDefaultTest < Minitest::Test
+    def test_a_float_beside_integers
+      h = Hash.new(0)
+      h[:a] += 1.5
+      h[:b] += 1
+      assert_equal "{a: 1.5, b: 1}", h.inspect
+      assert_equal "0", h[:none].inspect
+      assert_equal 2, h.size
+    end
+
+    def test_integers_alone
+      h = Hash.new(0)
+      h[:a] += 1
+      assert_equal "{a: 1}", h.inspect
+      assert_equal "0", h[:none].inspect
+    end
+
+    def test_a_loop
+      totals = Hash.new(0)
+      [["x", 1], ["y", 2.5], ["x", 2]].each { |k, v| totals[k] += v }
+      assert_equal '{"x" => 3, "y" => 2.5}', totals.inspect
+    end
+
+    def test_a_literal
+      h = { b: 1, c: 2 }
+      h[:c] /= 2.0
+      h[:b] += 1
+      assert_equal "{b: 2, c: 1.0}", h.inspect
+    end
+
+    def test_frozen
+      h = Hash.new(0)
+      h[:a] += 1.5
+      h.freeze
+      assert_raises(FrozenError) { h[:a] += 1 }
+      assert_equal "0", h[:b].inspect
+    end
+
+    class Tally
+      def initialize
+        @by = Hash.new(0)
+      end
+
+      def add(key, n)
+        @by[key] += n
+      end
+
+      def show = @by.inspect
+
+      def missing = @by[:none].inspect
+    end
+
+    def test_an_ivar
+      t = Tally.new
+      t.add(:a, 1.5)
+      t.add(:b, 1)
+      t.add(:b, 2)
+      assert_equal "{a: 1.5, b: 3}", t.show
+      assert_equal "0", t.missing
+    end
+  end
+end

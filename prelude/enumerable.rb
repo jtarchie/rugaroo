@@ -372,6 +372,12 @@ module Enumerable
 
   #: [N] (N) -> N
   def __sum_1(start) = %x{
+    if rbUnbox(any(start)) == nil { // nil has no `+`, so only an empty list has a sum
+      for range self.Each() {
+        panic(rbNoMethod("+", nil, false))
+      }
+      return start
+    }
     s := rbSummer{}
     s.add(any(start))
     for x := range self.Each() {
@@ -409,6 +415,13 @@ module Enumerable
 
   #: [N] (N) { (E) -> N } -> N
   def __sum_1_block(start) = %x{
+    if rbUnbox(any(start)) == nil {
+      for x := range self.Each() {
+        blk(x)
+        panic(rbNoMethod("+", nil, false))
+      }
+      return start
+    }
     s := rbSummer{}
     s.add(any(start))
     for x := range self.Each() {
@@ -1176,6 +1189,45 @@ module Enumerable
     all = to_a
     idx.map { |i| all[i] }
   end
+
+  # values_at given a Range, or a value that may be one: its indexes past the end are nils.
+  #: (*untyped) -> Array[E?]
+  def __values_at_any(*idx)
+    all = to_a
+    out = [] #: Array[E?]
+    idx.each do |i|
+      unless __index_range?(i)
+        out << all[__index_int(i)]
+        next
+      end
+      span = __index_range(i).__span(all.size)
+      if span
+        span[1].times { |k| out << all[span[0] + k] }
+      else
+        __index_out(i)
+      end
+    end
+    out
+  end
+
+  #: (untyped) -> bool
+  def __index_range?(i) = %x{
+    _, ok := rbIndexRangeOf(i)
+    return Boolean(ok)
+  }
+
+  #: (untyped) -> Range[Integer]
+  def __index_range(i) = %x{
+    r, _ := rbIndexRangeOf(i)
+    return r
+  }
+
+  # An interpolated message would ask every Enumerable for its to_s.
+  #: (untyped) -> bot
+  def __index_out(i) = %x{ panic(NewRangeError(Ref(rbInspect(i) + " out of range"))) }
+
+  #: (untyped) -> Integer
+  def __index_int(i) = %x{ return rbAs[Integer](i, rbCount) }
 
   #: () { (E) -> bool } -> bool
   def one?

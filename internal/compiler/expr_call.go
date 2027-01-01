@@ -326,6 +326,7 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 		return recv
 	}
 	f.noteElems(n)
+	n = f.boxOverDefault(n)
 	n = f.tallyInto(n, recv.typ)
 	f.widenIvarElem(n)
 	if e, ok := f.genInstanceEval(n, recv); ok {
@@ -1152,6 +1153,11 @@ func (f *fctx) genCallValue(n *parser.CallNode, expected Type) expr {
 		saved, savedNode := f.retHint, f.retHintNode
 		f.retHint, f.retHintNode = expected, n
 		defer func() { f.retHint, f.retHintNode = saved, savedNode }()
+	}
+	if expected != nil && isAny(expected) {
+		saved := f.anyValue
+		f.anyValue = n
+		defer func() { f.anyValue = saved }()
 	}
 	args := callArgs(n)
 	if !n.IsATTRIBUTE_WRITE() || len(args) == 0 {

@@ -248,6 +248,9 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 	if e, ok := f.fetchOtherDefault(n, expected); ok {
 		return e, true
 	}
+	if c := f.numbersRecv(n); c != nil {
+		return f.genCall(c, expected), true
+	}
 	if c := f.injectSymbol(n); c != nil {
 		return f.genCall(c, expected), true
 	}
