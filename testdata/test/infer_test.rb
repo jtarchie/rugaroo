@@ -1879,6 +1879,51 @@ module InferTests
       end
     end
 
+    # an empty constant is typed by what its uses store; one that is handed on stays untyped (decision 671)
+    OPEN_NAMES = []
+    OPEN_SIZES = {}
+    OPEN_LEAKY = []
+    OPEN_KINDS = []
+
+    def self.open_note(name, size)
+      OPEN_NAMES << name
+      OPEN_SIZES[name] = size
+      nil
+    end
+
+    def self.open_leaky = OPEN_LEAKY
+
+    def test_empty_constant_typed_by_its_stores
+      self.class.open_note("a", 1)
+      self.class.open_note("bb", 2)
+      assert_equal ["A", "BB"], OPEN_NAMES.map { |n| n.upcase }
+      assert_equal 3, OPEN_SIZES["a"] + OPEN_SIZES.fetch("bb")
+      assert_nil OPEN_SIZES["c"]
+      OPEN_LEAKY << 1
+      self.class.open_leaky << "two"
+      assert_equal [1, "two"], OPEN_LEAKY.map { |x| x }
+      OPEN_KINDS << Count
+      OPEN_KINDS << Book
+      assert_equal [Count, Book], OPEN_KINDS.map { |k| k }
+    end
+
+    # a list stored empty in a Hash local is typed by what is appended through the slot (decision 671)
+    def test_hash_of_lists_filled_through_the_slot
+      by_size = {}
+      %w[a bb cc ddd].each { |w| (by_size[w.size] ||= []) << w }
+      assert_equal({ 1 => ["a"], 2 => ["bb", "cc"], 3 => ["ddd"] }, by_size)
+      assert_equal ["BB", "CC"], by_size.fetch(2).map { |w| w.upcase }
+      counts = {}
+      counts[:x] = []
+      counts[:x] << 1
+      counts[:x].push(2, 3)
+      assert_equal 6, counts.fetch(:x).sum
+      mixed = {}
+      (mixed[:a] ||= []) << 1
+      (mixed[:a] ||= []) << "one"
+      assert_equal [1, "one"], mixed[:a]
+    end
+
     def test_ivar_that_initialize_always_sets
       a = Count.new(2)
       assert_equal [5, 2], [(a + Count.new(3)).amount, a.least(Count.new(3)).amount]

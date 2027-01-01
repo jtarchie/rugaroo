@@ -1,6 +1,10 @@
 package compiler
 
-import "github.com/rugaroo-ruby/go-ruby-prism/parser"
+import (
+	"strings"
+
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
+)
 
 // A gem's registry, `@@parsers = {}` in a class body that methods fill, starts with no element type. A class variable is
 // reached by its name alone, so when every use of it calls the container and none lets it go, the type graph sees every
@@ -15,7 +19,12 @@ func (c *Compiler) openClassVars() map[string]*Const {
 	names := map[string][]*Const{}
 	for _, k := range c.constList {
 		name := k.cvarName()
-		if name != "" && k.ann == "" && !k.inMethod && k.first == nil && isEmptyBrackets(k.Value) && c.gemFile(k.File) && c.sigConst(k) == nil {
+		if name == "" && k.File != nil && !k.File.isPrelude() { // a constant: reached by its name alone too (decision 671)
+			name = shortConst(k.RubyName)
+		} else if !c.gemFile(k.File) {
+			continue
+		}
+		if name != "" && k.ann == "" && !k.inMethod && k.first == nil && isEmptyBrackets(k.Value) && c.sigConst(k) == nil {
 			names[name] = append(names[name], k)
 		}
 	}
@@ -78,10 +87,13 @@ func escapingClassVars(root parser.Node) map[string]bool {
 			followed[call.Receiver] = true
 		}
 		name, write := classVarUse(n)
+		if name == "" {
+			name, write = constUse(n)
+		}
 		switch {
 		case name == "":
 		case write:
-			if w, ok := n.(*parser.ClassVariableWriteNode); !ok || !isEmptyBrackets(w.Value) {
+			if !emptyBracketsWrite(n) {
 				out[name] = true
 			}
 		case !followed[n]:
@@ -90,6 +102,56 @@ func escapingClassVars(root parser.Node) map[string]bool {
 		return false, true
 	})
 	return out
+}
+
+// emptyBracketsWrite reports `@@x = {}`, `X = []` and the like.
+func emptyBracketsWrite(n parser.Node) bool {
+	switch w := n.(type) {
+	case *parser.ClassVariableWriteNode:
+		return isEmptyBrackets(w.Value)
+	case *parser.ConstantWriteNode:
+		return isEmptyBrackets(w.Value)
+	case *parser.ConstantPathWriteNode:
+		return isEmptyBrackets(w.Value)
+	}
+	return false
+}
+
+// shortConst is the last name of A::B::C.
+func shortConst(name string) string {
+	return name[strings.LastIndex(name, ":")+1:]
+}
+
+// constUse is the constant n reads or writes by its last name, "" when it does neither. A Symbol or String of a
+// constant's name counts as a read no call follows: `const_get(:X)` answers the container.
+func constUse(n parser.Node) (name string, write bool) {
+	switch n := n.(type) {
+	case *parser.ConstantReadNode:
+		return n.Name, false
+	case *parser.ConstantPathNode:
+		if n.Name != nil {
+			return *n.Name, false
+		}
+	case *parser.ConstantWriteNode:
+		return n.Name, true
+	case *parser.ConstantPathWriteNode:
+		if n.Target != nil && n.Target.Name != nil {
+			return *n.Target.Name, true
+		}
+	case *parser.ConstantTargetNode:
+		return n.Name, true
+	case *parser.ConstantOperatorWriteNode:
+		return n.Name, true
+	case *parser.ConstantOrWriteNode:
+		return n.Name, true
+	case *parser.ConstantAndWriteNode:
+		return n.Name, true
+	case *parser.SymbolNode:
+		return shortConst(n.Unescaped.Value), false
+	case *parser.StringNode:
+		return shortConst(n.Unescaped.Value), false
+	}
+	return "", false
 }
 
 // cvarSlot is the slot of @@name in m's body: the class variable's own where its elements are inferred, else its name's.
@@ -144,6 +206,9 @@ func (g *typeGraph) classVars() typeMap[string] {
 
 // classVarType is the type the last solve gave k, nil with none.
 func (c *Compiler) classVarType(k *Const) Type {
+	if !c.round && !c.inferDone && c.infer == nil && k.cvarName() == "" && c.openClassVars()[k.RubyName] == k {
+		panic(needInfer{}) // an empty constant's elements come from the type graph: solve it, as a parameter typed from use does
+	}
 	if c.infer == nil || c.infer.ClassVars[k.RubyName] == nil || c.openClassVars()[k.RubyName] == nil {
 		return nil
 	}
