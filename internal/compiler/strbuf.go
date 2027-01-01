@@ -79,6 +79,9 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 		e.typ = TAny{}
 		return e
 	}
+	if f.lenient() && f.f != nil && isAny(e.typ) && !e.stmt && untypedCopy(n) && f.c.hasSharedStrs() { // `s = c.dup; change(s)`: the copy is made to be changed (decision 661)
+		return expr{x: goCall("rbStrShare", "", xOf(e)), typ: TAny{}}
+	}
 	if f.gemFreshStr(n, e) {
 		return expr{x: goCall("any", "", goCall("rbStrBuf", "", xOf(e))), typ: TAny{}}
 	}
@@ -179,6 +182,12 @@ func (f *fctx) looseStr(n parser.Node, e expr) (expr, bool) {
 // untyped, so every holder sees an append as in MRI, whatever path the value takes (decision 618).
 func (f *fctx) gemFreshStr(n parser.Node, e expr) bool {
 	return f.lenient() && f.f != nil && isClass(e.typ, "String") && f.c.gemFreshSite(f.f, n)
+}
+
+// untypedCopy is `x.dup` or `+x`.
+func untypedCopy(n parser.Node) bool {
+	c, ok := n.(*parser.CallNode)
+	return ok && c.Receiver != nil && c.Block == nil && len(callArgs(c)) == 0 && (c.Name == "dup" || c.Name == "+@")
 }
 
 // gemFreshSite is gemFreshStr's syntax, which the type graph asks too: both must call the same sites untyped.

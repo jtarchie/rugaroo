@@ -11,7 +11,8 @@ class Greeter
   end
 end
 note = <<~E
-  plain \#{1 + 2}
+  plain \#{1 + 2} and \\
+  more
 E
 Greeter.new.greet("wörld") unless note.empty?
 RUBY
