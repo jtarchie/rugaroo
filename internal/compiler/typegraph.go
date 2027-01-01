@@ -1445,6 +1445,13 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	if t, ok := g.safeNav(m, n, recv, args); ok {
 		return t
 	}
+	if !g.c.noFloatWiden && g.userCode(m) {
+		eval := func(a parser.Node) Type { return g.eval(m, a) }
+		if t := mixedFold(n, func(a parser.Node) bool { t := eval(a); return t != nil && isReal(t) }, eval); t != nil { // numbersRecv
+			g.c.noteFloatWiden()
+			recv = TClass{C: g.c.classes["Array"], Args: []Type{t}}
+		}
+	}
 	g.flowThrow(n, args)
 	if n.Receiver == nil {
 		if d := g.c.topDefs[n.Name]; d != nil && (m.Owner == nil || m.Owner.lookup(n.Name) == nil) { // a top-level def is a private method of every object
@@ -1836,6 +1843,16 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			if pair, ok := foldedPair(recv); ok && !holdsUnknown(pair) && !typeEq(bt, pair) { // pairFold: the accumulator is untyped
 				g.block(m, b, &BlockSig{Params: []Type{TAny{}, e.M.Block.Params[1]}, Ret: TAny{}}, benv)
 				return TAny{}
+			}
+		}
+		if tv, ok := e.M.Block.Ret.(TVar); ok && bt != nil && env[tv.Name] != nil && numberFold(n, env[tv.Name]) { // foldReturn
+			for range foldRounds {
+				wide := foldType(env[tv.Name], bt)
+				if typeEq(wide, env[tv.Name]) {
+					break
+				}
+				env[tv.Name] = wide
+				bt = g.block(m, b, e.M.Block, benv)
 			}
 		}
 		if e.M.Block.Ret != nil && bt != nil {
@@ -2397,8 +2414,21 @@ func (g *typeGraph) indexUpdate(m *Method, recvN parser.Node, an *parser.Argumen
 	loc := val.GetLocation()
 	cur := g.send(m, &parser.CallNode{Location: loc, Name: "[]"}, recv, args)
 	res := g.combine(m, loc, cur, op, g.eval(m, val))
-	g.send(m, &parser.CallNode{Location: loc, Name: "[]="}, recv, append(slices.Clone(args), res))
+	set := &parser.CallNode{Location: loc, Name: "[]="}
+	if g.userCode(m) && op != "" && overValues(recv, res) {
+		set.Receiver = recvN // what the variable holds widens (overDefault)
+	}
+	g.send(m, set, recv, append(slices.Clone(args), res))
 	return res
+}
+
+// overValues reports Hash type t, whose values are typed, given one of type v, of another class.
+func overValues(t, v Type) bool {
+	h, ok := stripOpt(t).(TClass)
+	if !ok || h.C.RubyName != "Hash" || len(h.Args) != 2 || v == nil || isOpt(v) || isNil(v) || isVoid(v) || isUnknown(v) || holdsAny(v) || h.Args[1] == nil || isUnknown(h.Args[1]) || holdsAny(h.Args[1]) {
+		return false
+	}
+	return !fits(v, h.Args[1]) && !(isClass(h.Args[1], "Float") && isClass(v, "Integer")) // the latter is decision 652's
 }
 
 // combine is the value of `cur op= v`: the operator's result, or for `||=` and `&&=` either side.

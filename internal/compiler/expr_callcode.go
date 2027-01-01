@@ -98,6 +98,17 @@ func (f *fctx) paramlessBlockEnv(n parser.Node, m *Method, env map[string]Type) 
 	}
 }
 
+// defaultOfUnion binds the V of a `Hash.new(0)` expected to hold values of several classes before its default does: the
+// default is one of them (overDefault).
+func (f *fctx) defaultOfUnion(n parser.Node, m *Method, env map[string]Type) {
+	if m.Name != "new" || n != f.retHintNode || containerOf(m) != "Hash" {
+		return
+	}
+	if h, ok := stripOpt(f.retHint).(TClass); ok && len(h.Args) == 2 && isUnion(h.Args[1]) {
+		unify(m.Ret, h, env)
+	}
+}
+
 // bindTypeParams checks every type parameter of m is bound, first
 // unifying m's return type with the call's expected type, if any
 // (`SizedQueue.new(2) #: SizedQueue[Integer]`).
@@ -836,6 +847,7 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 		defer func() { f.armBlock = saved }()
 	}
 	f.nilRecv = recv.typ
+	f.defaultOfUnion(n, m, env)
 	codes, restIdx := f.genArgs(n, m, env, args, nil)
 	f.outArgs(n, m, args, codes)
 	if m.Block != nil && m.Iterator && block == nil && !m.Block.Optional {

@@ -896,14 +896,16 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 			params = substAll(sig.Params, env) // the accumulator param is that type too
 		}
 		ret = subst(sig.Ret, env)
-	} else if tv, ok := sig.Ret.(TVar); ok && numberFold(n, ret) {
-		for range 3 { // Integer, Float, both: `floats.reduce(0) { |acc, x| acc + x }`: the accumulator is the 0 or a Float
-			wide := foldType(ret, blockType())
-			if typeEq(wide, ret) {
-				break
+	} else if c, call := n.(*parser.CallNode); call && numberFold(c, ret) {
+		if tv, ok := sig.Ret.(TVar); ok {
+			bind := func(acc Type) {
+				env[tv.Name], ret = acc, acc
+				params = substAll(sig.Params, env)
 			}
-			env[tv.Name], ret = wide, wide
-			params = substAll(sig.Params, env)
+			bind(f.foldReturn(ret, func(acc Type) Type {
+				bind(acc)
+				return blockType()
+			}))
 		}
 	}
 	b := &stmtList{}
@@ -1880,20 +1882,6 @@ func (f *fctx) blockParam(name string, typ Type) *local {
 	}
 	f.declBin = false
 	return v
-}
-
-// numberFold reports a fold from a number: `xs.inject(0) { |acc, x| ... }`, its accumulator typed acc.
-func numberFold(n parser.Node, acc Type) bool {
-	c, ok := n.(*parser.CallNode)
-	return ok && (c.Name == "inject" || c.Name == "reduce") && len(callArgs(c)) == 1 && isNumber(acc)
-}
-
-// foldType is the accumulator type acc joined with got, what the block answers for it, where both are numbers.
-func foldType(acc, got Type) Type {
-	if got == nil || isOpt(got) || !isNumber(got) {
-		return acc
-	}
-	return joinUnion(acc, got)
 }
 
 // bindBlockRet binds sig's return variables from got, the probed block's type; true when a nil-bound accumulator

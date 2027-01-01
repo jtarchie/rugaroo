@@ -23,6 +23,12 @@ func (c *Compiler) refineIvars() {
 			for _, name := range slices.Sorted(maps.Keys(cls.Ivars)) {
 				iv := cls.Ivars[name]
 				if t := refineContainer(iv.Type, iv.open, iv.elems, iv.Owner != nil && c.gemFile(iv.Owner.File)); typed[iv] == nil {
+					if iv.over != nil {
+						if t == nil {
+							t = iv.Type
+						}
+						t = withValues(t, iv.over)
+					}
 					if t == nil {
 						t = c.openIvarType(iv)
 						open[iv] = t

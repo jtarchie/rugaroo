@@ -351,6 +351,11 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 	}
 	known := exp != nil
 	seed := f.widenSeed(n, ann, &exp)
+	hn, full := n.Value.(*parser.HashNode)
+	full = full && len(hn.Elements) > 0 && ann == nil && seed == nil && !f.lenient() // `h = { b: 1 }`: `h[:b] += 1.5` widens its values (overDefault)
+	if full && exp == nil {
+		exp = f.refined[f.localKey(n.Name)]
+	}
 	widened := exp // nil, or the type a gem's new Array is stored as (widenFreshSeed)
 	exp = f.wideLocal(n, ann, exp)
 	if r, ok := n.Value.(*parser.LocalVariableReadNode); ok && r.Name == n.Name && f.erbDepth > 0 { // `x = x` declares x for the template's parse: a no-op
@@ -389,6 +394,9 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 	}
 	if info := f.localInfo(n.Name); empty && f.pass == 1 && info != nil {
 		info.open = true
+	}
+	if info := f.localInfo(n.Name); full && f.pass == 1 && info != nil {
+		info.hashLit = true
 	}
 	return f.chainedNil(ann, val, e)
 }

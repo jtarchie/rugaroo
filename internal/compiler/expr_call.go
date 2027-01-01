@@ -326,6 +326,7 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 		return recv
 	}
 	f.noteElems(n)
+	n = f.boxOverDefault(n)
 	n = f.tallyInto(n, recv.typ)
 	f.widenIvarElem(n)
 	if e, ok := f.genInstanceEval(n, recv); ok {

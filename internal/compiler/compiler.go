@@ -1320,6 +1320,13 @@ func demoteFresh(opts *options, err error) bool {
 // roundPass is the inference pass once the program is linked: the type graph solves it (decision 504).
 func (c *Compiler) roundPass(opts *options, tick func(string)) error {
 	if opts.graphCheck {
+		for _, cls := range c.classList { // refineIvars has not run: a body that stores a union in such a Hash compiles with it
+			for _, iv := range cls.Ivars {
+				if iv.over != nil {
+					iv.Type = withValues(iv.Type, iv.over)
+				}
+			}
+		}
 		c.checkUnionBodies()
 		tick("graph-check")
 		return errInferRound
