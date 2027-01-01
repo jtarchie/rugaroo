@@ -10,8 +10,8 @@ class Greeter
     puts "Héllo, \#{name}!" * times
   end
 end
-note = <<E
-plain \#{1 + 2}
+note = <<~E
+  plain \#{1 + 2}
 E
 Greeter.new.greet("wörld") unless note.empty?
 RUBY
