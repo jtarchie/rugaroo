@@ -11,7 +11,7 @@ The sprint's score is a prior, not a result. A technique is proven only when it 
 3. The orchestrator gives prompt 2 to each lane agent, with the lane text filled in, three at a time, in two waves.
 4. It gives prompt 3 to one judge agent with a fresh context.
 
-About nine agents in all: harness, three lanes, three lanes, judge, combine.
+About ten agents in all: harness, three lanes, merge, three lanes, judge, combine.
 
 ## What was already measured
 
@@ -171,8 +171,9 @@ ivar, local and return rows.
 3. baseline.rb: a small forward-flow inferencer over Prism's AST that matches the
    Background paragraph, with return types for the core methods the corpus calls.
    Per call site it prints the inferred receiver class set or "untyped", and for an
-   untyped receiver the origin from the blame list. Keep it under 800 lines so lanes
-   can fork it.
+   untyped receiver the origin from the blame list. Implement the "already does" list
+   only as far as the corpus exercises it, and list in README.md what is left out.
+   Aim for under 1,500 lines so lanes can fork it.
 4. score.rb: per technique, over every call site the oracle saw:
    - typed: the inferred set is a single class, or a single class and nil
    - sound: the inferred set contains every class the oracle saw. An unsound answer
@@ -190,13 +191,15 @@ ivar, local and return rows.
      scores high, the harness is easier than the real programs: fix the corpus.
    If calibration still fails after two corpus revisions, STOP and report that; do
    not start Phase 1.
-6. Commit and tag `harness-v1`. corpus/held/ goes on a branch named `judge` only, so
-   lane branches do not contain it.
+6. Move corpus/held/ to a sibling directory outside this repository BEFORE the first
+   commit, so no branch or history holds it. Tell only the orchestrator its path.
+   Then commit and tag `harness-v1`.
 
 STOP after Phase 0 and show CALIBRATION.md to the user. Continue when they say so.
 
-## Phase 1: lanes (each on its own branch from harness-v1)
-Give each agent the LANE BRIEF with its lane text filled in.
+## Phase 1: lanes (each in its own git worktree and branch, from harness-v1)
+Give each agent the LANE BRIEF with its lane text filled in. Never tell a lane that a
+held-out corpus exists on disk or where it is.
 
 Wave 1, in parallel:
 A. Hidden call edges the name walk leaves Top: a name that comes from a parameter of
@@ -214,8 +217,8 @@ C. racc value stacks: derive the type of each `val[i]` in a reduce action from t
    closed-world compiler is given; use the .y file only if the published gem ships it,
    and say which you used.
 
-After wave 1, merge the lanes whose gain is sound on the dev corpus into one
-baseline, tag it `harness-v2`, and start wave 2 from it, so each wave-2 lane reports
+After wave 1, ONE agent merges the lanes whose gain is sound on the dev corpus into
+one baseline, reruns the score and tags it `harness-v2`. Start wave 2 from it, so each wave-2 lane reports
 what it adds once those origins are gone.
 
 Wave 2, in parallel:
@@ -229,8 +232,8 @@ F. Guarded speculation: use the names called on a value, or the classes the
 H. Wildcard: survey TypeProf, Sorbet, pytype and Pyright inference, TAJS, Doop, and
    Self/V8 type feedback. Bring ONE idea not in lanes A-F with a prototype and score.
 
-## Phase 2: judge (ONE agent, fresh context, on the `judge` branch)
-Give it the JUDGE BRIEF.
+## Phase 2: judge (ONE agent, fresh context)
+Give it the JUDGE BRIEF and the path of the held-out corpus.
 
 ## Phase 3: combine (ONE agent)
 Merge every lane the judge ruled "holds" or "holds with a guard" into one inferencer
@@ -300,8 +303,8 @@ For one agent with a fresh context, after the lanes finish.
 
 ```
 You are the judge of a research sprint on static type inference for untyped Ruby.
-You have not seen the lanes' reasoning. You are on the `judge` branch, which alone
-holds corpus/held/. Read README.md and CALIBRATION.md, then each lane's LANE.md and
+You have not seen the lanes' reasoning. The held-out corpus is at <HELD PATH>, called
+corpus/held below; no lane was told of it. Read README.md and CALIBRATION.md, then each lane's LANE.md and
 code on its branch.
 
 For every lane:
