@@ -138,20 +138,20 @@ lists them with workarounds.
 ## Performance and conformance
 
 A compiled program does no interpretation. Over the workloads in
-[`benchmarks/`](benchmarks/) rugaroo runs about 3.7x faster than MRI;
+[`benchmarks/`](benchmarks/) rugaroo runs about 3.6x faster than MRI;
 [BENCHMARKS.md](BENCHMARKS.md) has the table, the comparison columns (YJIT,
 spinel, Crystal, hand-written Go) and where rugaroo trails. On spinel's own
 74-program suite it builds 73 under `--nil-check=runtime` (54 of them by
-default, all 74 with `--union-check=runtime` too); the 67 last timed ran 19.7x faster than MRI (spinel: 20.8x on the same
-programs).
+default, all 74 with `--union-check=runtime` too); the 72 last timed ran 17.8x faster than MRI (spinel, last timed
+in November: 20.8x on 67 of them).
 A hot program can go a further 0-15% with a profile of its own run
 (`-profile-out`, then `-pgo`: [docs/cli.md](docs/cli.md#make-a-hot-program-faster)).
 
 Correctness is measured against MRI: every [example](examples/), minitest
 suite and compile-error archive runs against `ruby` under `go test`. As a
 wider probe, `cmd/rubyspec` runs [ruby/spec](https://github.com/ruby/spec):
-16,092 of its examples pass (12,245 in `core`, 2,596 in `library`, 1,251 in `language`;
-80% of the `core` examples that run), and most of the rest are skipped for something rugaroo leaves out by
+17,639 of its examples pass on macOS (13,444 in `core`, 2,806 in `library`, 1,389 in `language`;
+84% of the `core` examples that run; 2027-01-01), and most of the rest are skipped for something rugaroo leaves out by
 design. [docs/support.md](docs/support.md#core-classes--stable) has the rate
 for each core class.
 
