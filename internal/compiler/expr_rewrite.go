@@ -1153,7 +1153,11 @@ func (f *fctx) arrayOfToA(n *parser.CallNode) *parser.CallNode {
 	if !ok || t.C.RubyName == "Array" || t.C.RubyName == "Hash" || t.C.lookup("to_ary") != nil {
 		return n
 	}
-	if e := t.C.lookup("to_a"); e == nil || len(e.M.Params) > 0 {
+	e := t.C.lookup("to_a")
+	if e == nil || len(e.M.Params) > 0 {
+		return n
+	}
+	if r := e.M.Ret; r != nil && (isAny(r) || isOpt(r) || isNil(r) || isVoid(r)) { // it may answer nil, which leaves x itself: rbSplatObj's
 		return n
 	}
 	return f.c.rewrite(n, func() parser.Node {

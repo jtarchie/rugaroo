@@ -4406,8 +4406,22 @@ module ArrayTests
 
     def listed(x) = Array(x)
 
+    # to_a may answer nil: Array() then holds the object itself
+    class NeverToA
+      def to_a = nil
+    end
+
+    class MaybeToA
+      def initialize(x) = @x = x
+      def to_a = @x.zero? ? nil : [@x, 2]
+    end
+
     def test_typed
       assert_equal [[1, 2, 3], %w[a b], [1, 2]], [Array(1..3), Array("a".."b"), Array((1..2).each)]
+      never = NeverToA.new
+      assert_same never, Array(never).first
+      assert_equal [1, [3, 2]], [Array(MaybeToA.new(0)).size, Array(MaybeToA.new(3))]
+      assert_equal [1, 2, 1, 0], ([MaybeToA.new(0), MaybeToA.new(5), 3, nil].map { |v| Array(v).size })
       assert_equal [[2, 4], [3], [["ab", "a"]]], [Array((1..2).lazy.map { |x| x * 2 }), Array([3].map), [Array("ab".match(/(a)b/))]]
       t = Time.at(0).utc
       assert_equal [t.to_a, t.to_a, 10], [Array(t), [*t], t.to_a.size]

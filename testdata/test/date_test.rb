@@ -132,6 +132,8 @@ module DateTests
 
     def test_parsers
       assert_equal "#<DateTime: 2024-03-01T10:00:00+00:00 ((2460371j,36000s,0n),+0s,2299161j)>", DateTime.parse("2024-03-01 10:00").inspect
+      assert_equal 59, DateTime.parse("2012-11-08T15:43:60").sec
+      assert_raises(ArgumentError) { DateTime.parse("2012-11-08T15:43:61") }
       assert_equal "2024-03-05T15:04:00+00:00", DateTime.parse("March 5, 2024 3:04pm").to_s
       assert_equal "2001-02-03T04:05:06+07:00", DateTime.parse("Sat, 03 Feb 2001 04:05:06 +0700").to_s
       assert_equal "#<DateTime: 2024-03-01T10:00:00-05:00 ((2460371j,54000s,123000000n),-18000s,2299161j)>", DateTime.parse("2024-03-01T10:00:00.123-05:00").inspect

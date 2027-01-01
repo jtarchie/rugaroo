@@ -273,7 +273,7 @@ func (c *Compiler) relinkOverrides() {
 				if !inInterface(s.e.M) || s.e.M.seqAdapter || slices.ContainsFunc(m.shadowed, func(x slot) bool { return x.e.M == s.e.M }) {
 					continue
 				}
-				if !c.gemFile(m.File) {
+				if !c.gemFile(m.File) && (!m.ownRet || !s.e.M.File.isPrelude() || !isSelfVar(s.e.M.Ret)) { // a Hash subclass's to_hash, where Hash's answers self, may answer any Hash
 					c.checkAdaptable(own, s)
 				}
 				c.shadowSlot(m, own, s, cls.Name)
