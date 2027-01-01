@@ -251,6 +251,25 @@ module Survey
 
     def look2(keys) = keys.inject(@t) { |res, key| res[key] }
   end
+
+  # parser: a String literal stored in an Array of Strings widens nothing.
+  class Bf
+    def initialize(s) = @s = s
+
+    def ls
+      @l ||= begin
+        lines = @s.lines.to_a
+        lines << ''.dup if @s.end_with?("\n")
+        lines.each do |line|
+          line.chomp!("\n")
+          line.freeze
+        end
+        lines.freeze
+      end
+    end
+
+    def sizes = ls.map { |l| l.length }
+  end
 end
 
 module SurveyDiff

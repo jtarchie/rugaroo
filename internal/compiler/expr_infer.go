@@ -22,7 +22,7 @@ func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) 
 		return f.widenBlockNewSeed(n, exp) // `g = Array.new(n) { [0, 0] }` whose rows are written (decision 551)
 	}
 	if ann == nil && *exp == nil && f.lenient() && f.freshContainer(n.Value) {
-		if _, call := n.Value.(*parser.CallNode); call && f.storesInto(n.Name) {
+		if _, call := n.Value.(*parser.CallNode); call && f.storesInto(n.Name, f.holdsStrings(n.Value)) {
 			return f.widenFreshSeed(n, exp)
 		}
 	}
@@ -85,8 +85,9 @@ func (f *fctx) widenFreshSeed(n *parser.LocalVariableWriteNode, exp *Type) Type 
 	return tc.Args[0]
 }
 
-// storesInto reports a body that puts elements in the Array local name holds.
-func (f *fctx) storesInto(name string) bool {
+// storesInto reports a body that puts elements in the Array local name holds, other than a String written in place in an
+// Array of Strings (parser's source_lines), which widens nothing.
+func (f *fctx) storesInto(name string, strs bool) bool {
 	if f.m == nil || f.m.Node == nil || f.m.Node.Body == nil {
 		return false
 	}
@@ -94,12 +95,29 @@ func (f *fctx) storesInto(name string) bool {
 	walkNode(f.m.Node.Body, func(x parser.Node) (bool, bool) {
 		if call, ok := x.(*parser.CallNode); ok && floatStores["Array"][call.Name] {
 			if lv, ok := call.Receiver.(*parser.LocalVariableReadNode); ok && lv.Name == name {
-				found = true
+				found = call.Block != nil || !strs || !allStrLits(callArgs(call))
 			}
 		}
 		return found, true
 	})
 	return found
+}
+
+// holdsStrings reports an expression typed Array[String].
+func (f *fctx) holdsStrings(n parser.Node) bool {
+	tc, ok := f.probeType(n, nil).(TClass)
+	return ok && tc.C.RubyName == "Array" && len(tc.Args) == 1 && isClass(tc.Args[0], "String")
+}
+
+// allStrLits reports arguments that are String literals or new Strings (freshSite).
+func allStrLits(args []parser.Node) bool {
+	return !slices.ContainsFunc(args, func(a parser.Node) bool {
+		switch a.(type) {
+		case *parser.StringNode, *parser.InterpolatedStringNode:
+			return false
+		}
+		return !freshSite(a)
+	})
 }
 
 // noteMapBang records what the block of `x.map! { ... }` puts in an open Array local whose own elements are known.

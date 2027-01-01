@@ -53,3 +53,5 @@ p l.look([:en, :hi, :one]), l.look([:en, :hi, :one, :z]), l.look2([:en, :hi, :on
 
 pair = SurveyDiff::Pair.load
 p pair, SurveyDiff::Pair.two.left
+
+p Survey::Bf.new("a\nb\n").ls, Survey::Bf.new("a\nbc").sizes

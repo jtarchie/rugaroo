@@ -55,9 +55,9 @@ puts up(m[1]) if m
 # error: main.rb:2: String#match: wrong number of arguments (given 3, expected 1)
 puts "abc".match(/b/, 1, 2).inspect
 -- matchdata_index_arity.rb --
-# error: main.rb:3: MatchData#[]: wrong number of arguments (given 2, expected 1)
+# error: main.rb:3: MatchData#[]: wrong number of arguments (given 3, expected 1)
 m = /(b)/.match("abc")
-puts m[0, 2].inspect if m
+puts m[0, 2, 3].inspect if m
 -- warn_index_nil_match.rb --
 # warning: main.rb:3: [] called on possibly-nil MatchData (raises NoMethodError on nil)
 m = "ab".match(/a/)
