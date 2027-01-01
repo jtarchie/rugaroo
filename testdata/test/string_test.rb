@@ -3348,6 +3348,13 @@ module StringTests
 
   # unpack of a literal format of starred integer directives is an Array[Integer] (decision 465).
   class StringUnpackIntsTest < Minitest::Test
+    # H, h, B and b give a String of digits, "" past the end, never nil: its methods are direct calls
+    def test_unpack1_digits
+      assert_equal ["6162", "1626", "0110000101100010", "10000110"], ["ab".unpack1("H*").upcase, "ab".unpack1("h*").upcase, "ab".unpack1("B*").strip, "ab".unpack1("b8").strip]
+      assert_equal [0, 0, "62", "61"], ["".unpack1("H*").size, "".unpack1("B4").size, "ab".unpack1("H*", offset: 1).downcase, "ab".unpack1("H2 a").downcase]
+      assert_raises(ArgumentError) { "ab".unpack1("H*", offset: 3) }
+    end
+
     def test_code_points
       pts = "h\u00e9llo \u65e5\u672c".unpack("U*")
       assert_equal [104, 233, 108, 108, 111, 32, 26_085, 26_412], pts

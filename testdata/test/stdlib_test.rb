@@ -1266,6 +1266,19 @@ module StdlibTests
       e = assert_raises(SystemCallError) { Process.clock_gettime(99) }
       assert_equal "Errno::EINVAL", e.class.to_s
     end
+
+    # A literal unit decides the class of the time; a unit in a variable, and one MRI does not know, are found at run time.
+    def test_process_clock_units
+      id = Process::CLOCK_MONOTONIC
+      whole = [Process.clock_gettime(id, :second), Process.clock_gettime(id, :millisecond), Process.clock_gettime(id, :microsecond), Process.clock_gettime(id, :nanosecond)]
+      assert_equal [true] * 4, whole.map { |n| n.integer? && n >= 0 }
+      parts = [Process.clock_gettime(id, :float_second), Process.clock_gettime(id, :float_millisecond), Process.clock_gettime(id, :float_microsecond), Process.clock_gettime(id, nil)]
+      assert_equal [false] * 4, parts.map { |f| f.integer? }
+      start = Process.clock_gettime(id, :millisecond)
+      assert_equal 0, (Process.clock_gettime(id, :millisecond) - start) / 60_000
+      assert_equal [Integer, Float], %i[second float_second].map { |u| Process.clock_gettime(id, u).class }
+      assert_equal "unexpected unit: bogus", assert_raises(ArgumentError) { Process.clock_gettime(id, :bogus) }.message
+    end
   end
 
   # Was testdata/run/uri_mid.rb.

@@ -624,6 +624,10 @@ func (f *fctx) callMissing(n parser.Node, mm *entry, recv expr, name string, arg
 	if block != nil && mm.M.Block == nil {
 		f.errorf(n, "a block passed to %s (handled by method_missing) is not supported", name)
 	}
+	if f.c.sendFwd.missing == nil {
+		f.c.sendFwd.missing = map[string]bool{}
+	}
+	f.c.sendFwd.missing[name] = true
 	nodes := append([]parser.Node{&parser.SymbolNode{Unescaped: parser.RubyString{Value: name}}}, args...)
 	if b, ok := block.(*parser.BlockNode); ok && anyRestBlock(mm.M.Block) {
 		if fn, ok := f.rebindableBlock(n, b, false); ok {
@@ -1272,6 +1276,12 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 			f.noteDynSite(n, nil, recv.typ, fmt.Sprintf("dynamic call: %s with a computed name", name))
 			f.warn(n, "dynamic call: %s with a computed name on %s", name, recv.typ)
 		}
+	} else if f.forwardsMissing(args[0]) { // a method_missing's own name: one the program calls
+		fn = "rbSendFwd"
+		if f.m == nil || !f.m.quietDynamic {
+			f.noteDynSite(n, n, recv.typ, fmt.Sprintf("dynamic call: %s with a computed name on %s", name, recv.typ))
+			f.warn(n, "dynamic call: %s with a computed name on %s", name, recv.typ)
+		}
 	} else {
 		if !isSplat(args[0]) {
 			f.c.debugSendSite(f.f, n, args[0], nil, false)
@@ -1733,7 +1743,7 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 	if len(names) == 0 {
 		return expr{}, false
 	}
-	if complete && f.definesMethodMissing(on) {
+	if complete && f.c.definesMissing(on) {
 		complete = false
 	}
 	if res == nil {
@@ -1801,8 +1811,8 @@ func joinOrNil(a, b Type) Type {
 	return joinUnion(a, b)
 }
 
-// definesMethodMissing reports a class in on, or a subclass, whose method_missing is not the prelude's.
-func (f *fctx) definesMethodMissing(on []*Class) bool {
+// definesMissing reports a class in on, or a subclass, whose method_missing is not the prelude's.
+func (c *Compiler) definesMissing(on []*Class) bool {
 	var walk func(k *Class) bool
 	walk = func(k *Class) bool {
 		if e := k.lookup("method_missing"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
